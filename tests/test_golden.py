@@ -8,7 +8,7 @@ import pathlib
 import pytest
 
 from cmmrun.backends.mock import MockBackend
-from cmmrun.interp import interpreter
+from cmmrun.interp import debuginfo, interpreter
 from cmmrun.interp.interpreter import Interpreter
 
 CMM = pathlib.Path(__file__).parent / "cmm"
@@ -29,6 +29,8 @@ def run_script(path: pathlib.Path) -> list[str]:
 @pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
 @pytest.mark.parametrize("path", CASES, ids=[p.stem for p in CASES])
 def test_matches_trace32(path, lazy, monkeypatch):
+    if not debuginfo.HAVE_ELFTOOLS and "Data.LOAD.Elf" in path.read_text(encoding="utf-8"):
+        pytest.skip("debug symbols need pyelftools (pip install -e .[elf])")
     if lazy:        # the big-script path: parse on demand from an index
         monkeypatch.setattr(interpreter, "LAZY_BYTES", 0)
     expected = path.with_suffix(".expected").read_text(encoding="utf-8").splitlines()

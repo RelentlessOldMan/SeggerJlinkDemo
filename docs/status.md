@@ -5,13 +5,19 @@ Where cmmrun stands. Updated with every chunk of work; the standing rules are in
 
 ## Next
 
-Agreed order (2026-11-19): (1) a round-3 `check` report on 2026.11.18.0, to rank what still
-blocks; (2) hardware bring-up, the biggest open risk (nothing has run on a real J-Link yet);
-(3) the `Var` family via ELF/DWARF (needs `pyelftools`, a reason-worthy new dependency, and a
-debug-info ELF fixture: check for an Arm GCC toolchain first; the simulator can load the ELF
-and evaluate `Var.VALUE()` without executing, so it stays the ground truth); (4) `Break.Set`
-/ `Break.CONFIG.METHOD`, best done with hardware; (5) `InterCom`, only once it is known what
-the second instance does in those setups.
+Agreed order (2026-11-19): (1) a round-3 `check` report, to rank what still blocks (now best
+run on 2026.11.30.0 with `pip install -e .[elf]`, so `Var` and ELF symbols count as
+supported); (2) hardware bring-up, the biggest open risk (nothing has run on a real J-Link
+yet); (3) ~~the `Var` family~~ done 2026-11-30; (4) `Break.Set` / `Break.CONFIG.METHOD`, best
+done with hardware; (5) `InterCom`, only once it is known what the second instance does in
+those setups.
+
+Var follow-ups: `Var.FVALUE()`, `Var.SVALUE()`, `Var.TYPEOF()`, `Var.BITSIZE()`,
+`Var.BITPOS()` and `Var.ISBIT()` are not built (the report will show whether they matter);
+C function calls in expressions are not supported (they need target execution). Unverified:
+`Var.NEWLOCAL` seen across a `DO` (only GOSUB was probed); C++ ELFs (classes, namespaces,
+references); ELFs from compilers other than GCC; big-endian targets (cmmrun assumes little
+endian).
 
 0. **Remaining blockers after report round 2** (2026-11-18; the round-2 report on
    2026.11.17.3 showed 347 of 1122 entry scripts RUNNABLE, up from 123, and 363 BLOCKED, down
@@ -115,6 +121,27 @@ the second instance does in those setups.
   - Vocabulary: `OS.Area`, `RUN()`, `CLOCK.DATE()`, `CLOCK.TIME()`, `CLOCK.UNIX()` added (the
     manuals' extraction missed them).
 
+- **Debug symbols and the `Var` family** (2026-11-30, 2026.11.30.0), checked against the
+  simulator with a test program (`tests/elf/vars.c`, built for Cortex-M4 by
+  `tools/build_test_elf.py` with DWARF 4 and 5; the ELFs are committed):
+  - `Data.LOAD.Elf` reads the symbol table and DWARF through `pyelftools` (new optional extra
+    `.[elf]`). `/NoCODE` (symbols only, target may be down), `/NosYmbol`, `/NoClear`.
+    `sYmbol.RESet` drops the symbols.
+  - Bare symbols in PRACTICE expressions (`D:` variables, `P:` functions), `sYmbol.EXIST()`
+    from the ELF, and new `sYmbol.BEGIN()` / `END()` / `SIZEOF()`.
+  - A C expression engine (`cmmrun/interp/hll.py`): ILP32 Arm types, the usual arithmetic
+    conversions, casts, `sizeof`, structs, unions, bit-fields, arrays, pointers, enums,
+    floats, and TRACE32's own display format for `Var.STRing()`.
+  - `Var.VALUE()`, `Var.STRing()`, `Var.ADDRESS()`, `Var.END()`, `Var.RANGE()`,
+    `Var.SIZEOF()`, `Var.EXIST()`, `Var.Assign` / `Var.set`, `Var.NEWGLOBAL` / `NEWLOCAL` /
+    `NEW` (`\` variables), `Var.IF` / `Var.WHILE` (including `ELSE Var.IF`).
+  - TRACE32's argument splitting for Var commands (spaces split, `=` glues; see
+    practice-semantics.md).
+  - Pre-flight accepts symbols when a `Data.LOAD.Elf` loads them. Without `pyelftools`, it
+    refuses them with a message naming the extra.
+  - Four new golden fixtures (`hll_values`, `hll_strings`, `hll_assign`, `hll_flow`). They are
+    skipped when `pyelftools` is missing. 208 tests pass.
+
 ## Not built
 
 - Real-hardware flash/run validation — needs a board on the designated probe.
@@ -138,5 +165,11 @@ the second instance does in those setups.
 - **Don't copy TRACE32's silent no-ops when they would skip a target write.**
   `PER.Set.Field` with a missing argument does nothing in TRACE32; cmmrun refuses it instead,
   because on hardware a skipped write is worse than an error.
+- **Build artifacts carry the build machine's paths.** GCC writes the build directory and the
+  toolchain install path into DWARF; `tools/build_test_elf.py` maps them away with
+  `-fdebug-prefix-map`. Check any committed binary for local paths before committing it.
+- **Probe the argument rules, not just the values.** The first fixture used
+  `Var.Assign \x = \x * 3`, which TRACE32 rejects; cmmrun had accepted the whole rest of the
+  line. A command's argument splitting is behaviour too.
 - **Huge generated scripts exist** (millions of lines of register or symbol tables). Keep
   per-statement memory small, and never parse a whole file up front when only running it.

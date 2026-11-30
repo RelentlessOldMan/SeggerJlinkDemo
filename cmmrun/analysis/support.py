@@ -15,7 +15,7 @@ from ..interp.interpreter import COMMANDS, IGNORED, TARGET_COMMANDS, Interpreter
 STORE_ITEMS = Interpreter.STORE_ITEMS
 
 # Handled by the interpreter's control flow rather than a command method.
-CONTROL = {"IF", "ELSE", "WHILE", "RePeaT", "LOCAL", "PRIVATE", "GLOBAL", "ENTRY", "PARAMETERS", "RETURNVALUES", "ENTER"}
+CONTROL = {"IF", "ELSE", "WHILE", "RePeaT", "Var.IF", "Var.WHILE", "LOCAL", "PRIVATE", "GLOBAL", "ENTRY", "PARAMETERS", "RETURNVALUES", "ENTER"}
 
 
 class Support:

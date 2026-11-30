@@ -121,7 +121,7 @@ def _run_cli(tmp_path, text, capsys, *extra):
     ("SYStem.Up\nPRINT Data.Long(D:0x0)+my_var\nENDDO\n", "unsupported symbol"),
     ("SYStem.Up\nIF counter==1\n  PRINT 1\nENDDO\n", "unsupported symbol"),
     ('SYStem.Up\nData.LOAD.Elf "~~/demo/x.elf"\nENDDO\n', "unsupported path"),
-    ('SYStem.Up\nPRINT Var.STRing(x)\nENDDO\n', "unsupported function"),
+    ('SYStem.Up\nPRINT Var.TYPEOF(x)\nENDDO\n', "unsupported function"),
 ])
 def test_preflight_refuses_before_touching_the_target(tmp_path, capsys, text, kind):
     code, err = _run_cli(tmp_path, text, capsys)
@@ -168,12 +168,13 @@ def test_preflight_allows_symbols_the_script_creates(tmp_path, capsys):
     assert code == 5 and "other" in err
 
 
-def test_symbol_exist_after_elf_load_is_unsupported(tmp_path):
+def test_symbol_exist_without_pyelftools_is_unsupported(tmp_path):
+    from cmmrun.interp import debuginfo
     it = Interpreter(MockBackend())
-    it.elf_loaded = True                # TRACE32 would know the ELF's symbols; cmmrun does not
+    it._set_debug(None, debuginfo.MISSING)     # an ELF was loaded but its symbols can't be read
     s = tmp_path / "m.cmm"
     s.write_text("PRINT sYmbol.EXIST(main)\nENDDO\n")
-    with pytest.raises(ScriptFailure, match="debug symbols"):
+    with pytest.raises(ScriptFailure, match="pyelftools"):
         it.run(s)
 
 
@@ -333,4 +334,73 @@ def test_symbol_delete_needs_a_finished_symbol(tmp_path):
 
 def test_var_view_warns(tmp_path):
     it = run(tmp_path, "Var some_global\nVar.View other\nVar a\nENDDO\n")
-    assert len(it.warnings) == 2 and "does not check" in it.warnings[0]
+    assert len(it.warnings) == 2 and "shows nothing" in it.warnings[0]
+
+
+# ---- Var: C expressions and debug symbols (values are in the hll_* golden fixtures)
+import pathlib as _pl
+
+from cmmrun.interp import debuginfo as _dbg
+
+ELF = (_pl.Path(__file__).parent / "elf" / "vars.elf").as_posix()
+needs_elf = pytest.mark.skipif(not _dbg.HAVE_ELFTOOLS, reason="needs pyelftools")
+UP = f'SYStem.CPU CortexM4\nSYStem.Up\nData.LOAD.Elf "{ELF}"\n'
+
+
+@needs_elf
+@pytest.mark.parametrize("body,match", [
+    ("PRINT Var.VALUE(nosuch)\n", "symbol not found"),
+    ("PRINT Var.VALUE(g_small.zz)\n", "no field zz in structure"),
+    ("Var.Assign g_small=g_n1\n", "illegal cast to struct"),
+    ("PRINT Var.VALUE(&1)\n", "no address"),
+    ("Var.NEWGLOBAL int[3] \\a\nPRINT Var.VALUE(\\a[3])\n", "out of range"),
+    ("PRINT Var.VALUE(g_n1+1)\n", "non numeric"),
+    ("Var.Assign \\x=1 \\y=2\n", "no more arguments"),
+    ("Var.NEWGLOBAL int \\x\nVar.Assign \\x=\\x * 3\n", "no more arguments"),
+    ("Var.NEWGLOBAL int \\x\nVar.Assign \\x += 3\n", "no more arguments"),
+    ("Var.NEWGLOBAL int \\x = 2 + 3\n", "no more arguments"),
+    ("Var.NEWGLOBAL int \\x\nVar.IF \\x == 0\n  PRINT 1\n", "no more arguments"),
+    ("Var.NEWGLOBAL int \\x\nVar.WHILE \\x < 1\n  Var.Assign \\x++\n", "no more arguments"),
+    ("Var.NEWGLOBAL int \\x\nVar.IF \\x==0 PRINT 1\n", "no more arguments"),
+    ("PRINT Var.STRing(0x10.)\n", "syntax error"),
+    ("SYStem.Down\nPRINT Var.VALUE(g_int)\n", "target system down"),
+    ("Var.Assign g_int=\"text\"\n", "char array"),       # the simulator skips the write silently
+])
+def test_var_errors(tmp_path, body, match):
+    fails(tmp_path, UP + body + "ENDDO\n", match)
+
+
+def test_var_without_debug_symbols(tmp_path):
+    # Simulator: with no ELF a target name is "symbol not found"; \variables still work.
+    it = run(tmp_path, "Var.NEWGLOBAL int \\x=5\nPRINT Var.VALUE(\\x*2) \" \" Var.EXIST(g_int)\nENDDO\n")
+    assert it.out_lines == ["0A FALSE"]
+    fails(tmp_path, "PRINT Var.VALUE(g_int)\nENDDO\n", "symbol not found")
+
+
+@needs_elf
+def test_load_elf_options(tmp_path):
+    # /NoCODE needs no target; /NosYmbol loads code only; sYmbol.RESet drops the symbols.
+    it = run(tmp_path, f'Data.LOAD.Elf "{ELF}" /NoCODE\nPRINT sYmbol.EXIST(g_int)\n'
+                       f'sYmbol.RESet\nPRINT sYmbol.EXIST(g_int)\n'
+                       f'SYStem.Up\nData.LOAD.Elf "{ELF}" /NosYmbol\n'
+                       f'PRINT sYmbol.EXIST(g_int) " " Data.Long(D:0x20000048)\nENDDO\n')
+    assert it.out_lines == ["TRUE ", "FALSE", "FALSE 0FFFFFFFB"]
+    fails(tmp_path, f'Data.LOAD.Elf "{ELF}"\nENDDO\n', "down|SYStem.Up|target")
+
+
+def test_var_with_unreadable_debug_info_is_unsupported(tmp_path):
+    it = Interpreter(MockBackend())
+    it._set_debug(None, _dbg.MISSING)          # an ELF was loaded, pyelftools is missing
+    s = tmp_path / "m.cmm"
+    s.write_text("PRINT Var.VALUE(g_int)\nENDDO\n")
+    with pytest.raises(ScriptFailure, match="pyelftools"):
+        it.run(s)
+
+
+@needs_elf
+def test_preflight_accepts_symbols_when_an_elf_is_loaded(tmp_path, capsys):
+    code, err = _run_cli(tmp_path, UP + "PRINT Data.Long(g_int) \" \" Var.VALUE(g_arr[1])\nENDDO\n", capsys)
+    assert code == 0, err
+    code, err = _run_cli(tmp_path, f'SYStem.Up\nData.LOAD.Elf "{ELF}" /NosYmbol\n'
+                                   "PRINT Data.Long(g_int)\nENDDO\n", capsys)
+    assert code == 5 and "g_int" in err

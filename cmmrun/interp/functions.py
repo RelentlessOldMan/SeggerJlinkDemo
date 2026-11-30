@@ -19,7 +19,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Callable
 
 from .expr import Evaluator, sub_eval
-from .values import (Addr, Bool, Flt, Num, PracticeError, Str, UnsupportedError, Value, plain, to_int,
+from .values import (Addr, Bool, Flt, Num, PracticeError, Rng, Str, UnsupportedError, Value, plain, to_int,
                      to_str)
 
 if TYPE_CHECKING:
@@ -243,11 +243,93 @@ def _symexist(it, a, ev):
     name = a[0].strip() if a else ""
     if name in it.symbols:
         return Bool(True)
+    dbg = it.hll.scope.debug
+    if dbg is not None:
+        # simulator: variables (file statics too), functions and enum constants; not types,
+        # not function-local statics; case-sensitive
+        return Bool(dbg.has(name))
     if it.elf_loaded:
-        # TRACE32 would also know the ELF's debug symbols; cmmrun does not read them, and a
-        # wrong FALSE would silently change what the script does
-        raise UnsupportedError(f"sYmbol.EXIST({name}): debug symbols from a loaded ELF are not supported")
+        # a wrong FALSE would silently change what the script does
+        raise UnsupportedError(f"sYmbol.EXIST({name}): {it.hll.scope.debug_note}")
     return Bool(False)
+
+
+def _elf_symbol(it, a, what):
+    name = a[0].strip() if a else ""
+    if name in it.symbols:
+        return it.symbols[name].access, it.symbols[name].v, 1
+    dbg = it.hll.scope.debug
+    if dbg is None:
+        if it.elf_loaded:
+            raise UnsupportedError(f"{what}({name}): {it.hll.scope.debug_note}")
+        raise PracticeError(f"symbol not found: {name}")
+    s = dbg.symbol(name)
+    if s is None:
+        raise PracticeError(f"symbol not found: {name}")
+    return s
+
+
+@fn("sYmbol.BEGIN")
+def _sym_begin(it, a, ev):
+    acc, addr, size = _elf_symbol(it, a, "sYmbol.BEGIN")
+    return Addr(acc, addr)
+
+
+@fn("sYmbol.END")
+def _sym_end(it, a, ev):
+    # simulator: sYmbol.END(g_int) is D:0x2000004B (the last byte)
+    acc, addr, size = _elf_symbol(it, a, "sYmbol.END")
+    return Addr(acc, addr + max(size, 1) - 1)
+
+
+@fn("sYmbol.SIZEOF")
+def _sym_sizeof(it, a, ev):
+    acc, addr, size = _elf_symbol(it, a, "sYmbol.SIZEOF")
+    return Num(size, "hex")
+
+
+# ---- HLL (C) expressions: the argument is C, passed through raw (see expr.tokenize)
+def _c(it, a) -> str:
+    if len(a) != 1:
+        raise PracticeError("one C expression expected")
+    return a[0]
+
+
+@fn("Var.VALUE")
+def _var_value(it, a, ev):
+    return Num(it.hll.value(_c(it, a)), "hex")
+
+
+@fn("Var.STRing")
+def _var_string(it, a, ev):
+    return Str(it.hll.string(_c(it, a)))
+
+
+@fn("Var.ADDRESS")
+def _var_address(it, a, ev):
+    return Addr("D", it.hll.lvalue(_c(it, a)).addr)
+
+
+@fn("Var.END")
+def _var_end(it, a, ev):
+    lv = it.hll.lvalue(_c(it, a))
+    return Addr("D", lv.addr + max(lv.type.size, 1) - 1)
+
+
+@fn("Var.RANGE")
+def _var_range(it, a, ev):
+    lv = it.hll.lvalue(_c(it, a))
+    return Rng(Addr("D", lv.addr), lv.addr + max(lv.type.size, 1) - 1)
+
+
+@fn("Var.SIZEOF")
+def _var_sizeof(it, a, ev):
+    return Num(it.hll.sizeof(_c(it, a)), "hex")
+
+
+@fn("Var.EXIST")
+def _var_exist(it, a, ev):
+    return Bool(it.hll.exists(_c(it, a)))
 
 
 @fn("OS.PresentPracticeFile")

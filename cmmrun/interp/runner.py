@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from ..lang.parser import call_target, jump_target, walk
-from . import functions
+from . import debuginfo, functions
 from .expr import tokenize
 from .interpreter import Frame, Interpreter, ScriptFailure, Timeout
 from .values import PracticeError, TargetError, UnsupportedError
@@ -31,6 +31,7 @@ EXIT_OK, EXIT_SCRIPT, EXIT_TARGET, EXIT_TIMEOUT, EXIT_UNSUPPORTED = 0, 2, 3, 4, 
 BLOCKING_DYNAMIC = {"command", "subcommand", "script_path", "jump_target", "option"}
 SCRIPT_PROBLEMS = {"parse_error", "missing_label", "missing_script"}     # the script is broken: exit 2
 HOST_PATH_COMMANDS = {"OPEN", "APPEND", "CD", "ChDir"}    # DO/RUN paths are checked as call targets
+ELF_SYMBOLS = "<elf symbols>"         # marker in `created`: the scripts load debug symbols
 EXPR_COMMANDS = {"IF", "WHILE", "RePeaT", "PRINT"}      # whose arguments are all expressions
 
 
@@ -101,7 +102,10 @@ def preflight(it: Interpreter, entry: pathlib.Path) -> Preflight:
         _walk_scripts(it, pf, todo, seen, created, symbol_uses)
     finally:
         it.cwd = cwd0           # CD is followed during the walk only
-    # A name the scripts create themselves is fine; any other bare name is a debug symbol.
+    # A name the scripts create themselves is fine; any other bare name is a debug symbol,
+    # fine too when the scripts load an ELF's symbols and pyelftools can read them.
+    if ELF_SYMBOLS in created and debuginfo.HAVE_ELFTOOLS:
+        symbol_uses = []
     pf.problems += [p for p in symbol_uses if p.detail.split(" ", 1)[0] not in created]
     return pf
 
@@ -130,11 +134,14 @@ def _walk_scripts(it: Interpreter, pf: Preflight, todo: list, seen: set, created
                     exprs.append(" ".join(a for a in st.args if not a.startswith("%")))
                 for sym in (s for e in exprs for s in symbols_in(e)):
                     symbol_uses.append(Problem(where, "unsupported_symbol",
-                                               f"{sym} (debug symbols are not supported; use an address)"))
+                                               f"{sym} (a debug symbol, and no Data.LOAD.Elf loads symbols)"))
                 if st.kind != "command":
                     continue
                 if st.canon == "sYmbol.CREATE.Label" and st.args and "&" not in st.args[0]:
                     created.add(st.args[0])
+                if st.canon == "Data.LOAD.Elf" and not any(a.upper().startswith("/NOSY") or a.upper() == "/NS"
+                                                           for a in st.options):
+                    created.add(ELF_SYMBOLS)
                 for arg in (st.args if st.canon in HOST_PATH_COMMANDS or st.canon.startswith(("Data.LOAD",
                                                                                          "Data.SAVE")) else []):
                     if arg.strip('"').startswith("~~") and not arg.strip('"').startswith("~~~") and not it.t32_sys:

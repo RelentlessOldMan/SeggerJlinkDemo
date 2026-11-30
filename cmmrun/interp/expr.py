@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Callable
 
+from ..lang import lexer
 from .values import (Addr, Bool, Flt, Num, PracticeError, Rng, Str, Time, UnsupportedError, Value,
                      to_int, truth)
 
@@ -105,8 +106,18 @@ def tokenize(s: str) -> list[Tok]:
             continue
         if c.isalpha() or c == "_":
             m = IDENT_RE.match(s, i)
-            out.append(Tok("ident", m.group(0), i, None, sp))
-            i = m.end()
+            name = m.group(0)
+            j = m.end()
+            if j < n and s[j] == "(" and name.split(".", 1)[0].upper() in ("V", "VAR") and "." in name:
+                # Var.VALUE(<C expression>): the argument is HLL, not PRACTICE; keep it raw.
+                end = lexer.paren_end(s, j)
+                if end < 0:
+                    raise PracticeError(f"missing ')' in {s!r}")
+                out.append(Tok("hll", name, i, Str(s[j + 1:end]), sp))
+                i = end + 1
+                continue
+            out.append(Tok("ident", name, i, None, sp))
+            i = j
             continue
         if c == "%" and i + 1 < n and s[i + 1].isalpha() and (not out or sp or out[-1].text in ("(", ",")):
             m = IDENT_RE.match(s, i + 1)
@@ -226,6 +237,9 @@ class Evaluator:
             v = self._expr(0)
             self._expect(")")
             return v
+        if t.kind == "hll":
+            self.i += 1
+            return self.call(t.text, [t.value.v], self)
         if t.kind == "ident":
             nxt = self._peek(1)
             if nxt.kind == "op" and nxt.text == "(" and not nxt.space_before:

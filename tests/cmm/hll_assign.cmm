@@ -1,0 +1,72 @@
+; Var.Assign on target variables, and debugger-local \variables (Var.NEWGLOBAL / NEWLOCAL)
+SYStem.CPU CortexM4
+SYStem.Up
+&d=OS.PPD()
+Data.LOAD.Elf "&d/../elf/vars.elf"
+Var.Assign g_int=42
+Var.Assign g_u8=300
+Var.Assign g_uint+=0x11
+Var.Assign g_arr[2]++
+Var.Assign g_bits.y=3
+Var.Assign g_small.d=-1
+Var.Assign g_str="bye"
+Var.Assign g_double=g_float*3
+Var.Assign g_color=GREEN
+PRINT Var.VALUE(g_int) " " Var.VALUE(g_u8) " " Var.VALUE(g_uint) " " Var.VALUE(g_arr[2]) " " Var.STRing(g_bits) " " Var.VALUE(g_small.d)
+PRINT Var.STRing(g_str) " " Var.VALUE(g_str[4]) " " Var.STRing(g_double) " " Var.STRing(g_color) " " Data.Long(D:0x20000048)
+Var.Assign g_head->next->value = 77
+PRINT Var.VALUE(g_n2.value)
+; expressions without side effects are fine
+Var.Assign 1+2
+Var.set g_int
+; \variables
+Var.NEWGLOBAL int \x=5
+Var.NEWGLOBAL unsigned char \u
+Var.NEWGLOBAL int[3] \arr
+Var.NEWGLOBAL char[2][8] \s
+Var.NEWGLOBAL struct node \nd
+Var.NEWGLOBAL small_t \sm
+Var.NEWGLOBAL double \db
+Var.NEWGLOBAL short \sh
+Var.NEWGLOBAL unsigned long long \ull
+Var.NEWGLOBAL char* \cp
+Var.Assign \u=0x1FF
+Var.Assign \arr[1]=7
+Var.Assign \s[0]="xy"
+Var.Assign \nd=g_n1
+Var.Assign \sm.c=g_small.c+\x
+Var.Assign \db=\x/2.
+Var.Assign \cp=g_pstr
+Var.Assign \x = \x*3
+PRINT Var.VALUE(\x) " " Var.VALUE(\u) " " Var.STRing(\arr) " " Var.STRing(\s) " " Var.STRing(\s[0]) " " Var.STRing(\db) " " Var.STRing(\cp)
+PRINT Var.STRing(\nd)
+PRINT Var.STRing(\sm) " " Var.SIZEOF(\sm) " " Var.SIZEOF(\sh) " " Var.SIZEOF(\ull) " " Var.SIZEOF(\cp) " " Var.SIZEOF(\arr)
+Var.Assign \arr[0]++
+Var.Assign \arr[0]+=4
+PRINT Var.VALUE(\arr[0]) " " Var.EXIST(\x) " " Var.EXIST(\nosuch)
+Var.NEWGLOBAL int \x
+PRINT "redeclared " Var.VALUE(\x)
+Var.NEWGLOBAL char \x
+Var.Assign \x=300
+PRINT "retyped " Var.VALUE(\x) " " Var.SIZEOF(\x)
+Var.NEWGLOBAL int \i
+Var.Assign \i=0x7FFFFFFF
+Var.Assign \i++
+PRINT Var.VALUE(\i) " " Var.STRing(\i)
+; NEWLOCAL: seen by subroutines, shadowed by theirs, gone on return
+Var.NEWLOCAL int \lo
+Var.Assign \lo=4
+GOSUB sub1
+PRINT "back " Var.VALUE(\lo) " " Var.EXIST(\inner)
+SYStem.Down
+Var.Assign \lo=8
+PRINT "down " Var.VALUE(\lo)
+ENDDO
+
+sub1:
+  PRINT "in sub " Var.EXIST(\lo) " " Var.VALUE(\lo)
+  Var.NEWLOCAL int \inner
+  Var.NEWLOCAL int \lo
+  Var.Assign \lo=9
+  PRINT "sub lo " Var.VALUE(\lo)
+  RETURN

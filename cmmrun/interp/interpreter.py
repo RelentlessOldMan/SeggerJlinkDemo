@@ -29,9 +29,9 @@ from dataclasses import dataclass, field
 from ..backends.base import Backend
 from ..backends.images import load_image
 from ..lang import lexer
-from ..lang.parser import Stmt, parse_bytes, parse_line, parse_statement
+from ..lang.parser import Stmt, else_if, parse_bytes, parse_line, parse_statement
 from ..lang.vocab import Vocab, abbrev_ok, load
-from . import functions
+from . import debuginfo, functions, hll
 from .expr import Evaluator, tokenize
 from .values import (Addr, Bool, Flt, Num, PracticeError, Rng, Str, TargetError, Time, UnsupportedError, Value, echo,
                      macro_text, plain, to_int, truth)
@@ -156,17 +156,17 @@ class Program:
         if st.kind != "command":
             return i + 1
         c = st.canon
-        if c == "IF":
+        if c == "IF" or c == "Var.IF":
             j = i + 1 if st.inline else self.unit_end(i + 1)
             while j < n and self.ins[j].kind == "command" and self.ins[j].canon == "ELSE":
                 e = self.ins[j]
                 if e.inline:
                     return j + 1
                 j = self.unit_end(j + 1)
-                if not (e.args and e.args[0].upper() == "IF"):
+                if not else_if(e.args, self.vocab):
                     return j
             return j
-        if c == "WHILE":
+        if c == "WHILE" or c == "Var.WHILE":
             return i + 1 if st.inline else self.unit_end(i + 1)
         if c == "RePeaT":
             if st.inline:
@@ -246,6 +246,25 @@ class LazyIns:
             yield self[i]
 
 
+class _TargetMem(hll.Space):
+    """Target memory as the Var family sees it (data access class)."""
+
+    def __init__(self, it: "Interpreter"):
+        self.it = it
+
+    def _check(self):
+        if not self.it.backend.connected:
+            raise TargetError("target system down")    # simulator, after SYStem.Down
+
+    def read(self, addr, n):
+        self._check()
+        return bytes(self.it.backend.read("D", addr & 0xFFFFFFFF, n))
+
+    def write(self, addr, data):
+        self._check()
+        self.it.backend.write("D", addr & 0xFFFFFFFF, bytes(data))
+
+
 # ---------------------------------------------------------------- frames
 @dataclass
 class Frame:
@@ -256,6 +275,7 @@ class Frame:
     privates: dict[str, str] = field(default_factory=dict)
     entry_args: list[str] = field(default_factory=list)
     on_error: tuple[str, str] | None = None     # (action, target)
+    hll: dict | None = None                     # Var.NEWLOCAL variables (name -> hll.LocalVar)
 
     def call_level(self) -> "Frame":
         f = self
@@ -455,10 +475,35 @@ class Interpreter:
         self.new_symbols: dict[str, Addr] = {}
         self.stdin = sys.stdin              # where ENTER reads from
         self.quit_code = None               # set by QUIT: TRACE32 exits with it (simulator-checked)
-        self.elf_loaded = False             # its debug symbols are not read (see sYmbol.EXIST)
+        self.elf_loaded = False             # an ELF's symbols were asked for (Data.LOAD.Elf without /NosYmbol)
+        self.hll = hll.Hll(_TargetMem(self))   # C expressions: Var.VALUE(), Var.Assign, ...
+        self.hll.scope.locals_ = self._hll_locals
         self.areas = {"A000"}               # AREA.EXIST(): the default area and AREA.Create'd ones
         self.host_commands = True           # OS.Area / OS.Window / OS.Command run on the host
-        self.ev = Evaluator(self._call_function, self.symbols.get)
+        self.ev = Evaluator(self._call_function, self._symbol)
+
+    def _symbol(self, name: str) -> Value | None:
+        """A bare name in a PRACTICE expression: a sYmbol.CREATE label or an ELF symbol
+        (simulator: `PRINT g_int` is D:0x20000048, a function P:0x...)."""
+        if name in self.symbols:
+            return self.symbols[name]
+        if not self.elf_loaded:
+            return None                       # Evaluator: "debug symbols are not supported"
+        dbg = self.hll.scope.debug
+        if dbg is None:
+            raise UnsupportedError(f"symbol {name!r}: {self.hll.scope.debug_note}")
+        s = dbg.symbol(name)
+        if s is None:
+            raise PracticeError(f"symbol not found: {name}")
+        return Addr(s[0], s[1])
+
+    def _hll_locals(self) -> list[dict]:
+        out, f = [], self.frame
+        while f is not None:
+            if f.hll:
+                out.append(f.hll)
+            f = f.parent
+        return out
 
     def warn_once(self, text: str):
         if text not in self.warnings:
@@ -714,9 +759,9 @@ class Interpreter:
             return i + 1
         if st.kind == "command":
             c = st.canon
-            if c == "IF":
+            if c == "IF" or c == "Var.IF":
                 return self._if(prog, i)
-            if c == "WHILE":
+            if c == "WHILE" or c == "Var.WHILE":
                 return self._while(prog, i)
             if c == "RePeaT":
                 return self._repeat(prog, i)
@@ -727,25 +772,35 @@ class Interpreter:
         self._exec_stmt(prog, st, i)
         return i + 1
 
-    def _cond(self, prog, st, text) -> bool:
+    def _cond(self, prog, st, text, c_expr: bool = False) -> bool:
         self._cur = (prog, st)
+        if c_expr:
+            return self._guard(lambda: self._hll_cond(text), prog, st, default=False)
         return self._guard(lambda: truth(self.eval(self.substitute(text))), prog, st, default=False)
+
+    def _hll_cond(self, text) -> bool:
+        # Var.IF / Var.WHILE take one C argument and no body on the same line (simulator:
+        # `Var.IF \i == 0` is "no more arguments expected", `Var.IF (\i == 0)` is fine).
+        expr = hll.one_arg(self.substitute(text))
+        if expr is None:
+            raise PracticeError(f"{self._cur[1].canon}: condition expected")
+        return self.hll.condition(expr)
 
     def _if(self, prog: Program, i: int) -> int:
         st = prog.ins[i]
         n = len(prog.ins)
-        taken = self._cond(prog, st, " ".join(st.args))
+        taken = self._cond(prog, st, " ".join(st.args), st.canon == "Var.IF")
         body_end = i + 1 if st.inline else prog.unit_end(i + 1)
         if taken:
             self._body(prog, i + 1, st.inline)
         j = body_end
         while j < n and prog.ins[j].kind == "command" and prog.ins[j].canon == "ELSE":
             e = prog.ins[j]
-            is_elif = bool(e.args) and e.args[0].upper() == "IF"
+            is_elif = else_if(e.args, self.vocab)
             e_end = j + 1 if e.inline else prog.unit_end(j + 1)
             if not taken:
                 if is_elif:
-                    if self._cond(prog, e, " ".join(e.args[1:])):
+                    if self._cond(prog, e, " ".join(e.args[1:]), is_elif == "Var.IF"):
                         taken = True
                         self._body(prog, j + 1, e.inline)
                 else:
@@ -758,7 +813,8 @@ class Interpreter:
 
     def _while(self, prog: Program, i: int) -> int:
         st = prog.ins[i]
-        while self._cond(prog, st, " ".join(st.args)):
+        hll_c = st.canon == "Var.WHILE"
+        while self._cond(prog, st, " ".join(st.args), hll_c):
             self._check_time()
             self._body(prog, i + 1, st.inline)
         return prog.unit_end(i)
@@ -1226,10 +1282,38 @@ class Interpreter:
     # ================================================================ GUI views of HLL expressions
     @command("Var", "Var.View", "Var.Watch", "Var.AddWatch")
     def c_varview(self, st: Stmt):
-        # A window showing C expressions. TRACE32 checks the symbols (an unknown one is an
-        # error); cmmrun does not read debug info, so it shows nothing and checks nothing.
-        self.warn_once(f"{st.canon} opens a variable window in TRACE32; cmmrun shows nothing and "
-                       "does not check the symbols")
+        # A window showing C expressions. The simulator opens it even for an unknown symbol
+        # (`Var.View nosuch` is no error), so there is nothing to check.
+        self.warn_once(f"{st.canon} opens a variable window in TRACE32; cmmrun shows nothing")
+
+    # ================================================================ HLL (C) expressions
+    @staticmethod
+    def _rest(st: Stmt) -> str:
+        """The command line after the command word, spaces kept (a C expression)."""
+        return st.text.strip()[len(st.cmd):].strip()
+
+    @command("Var.Assign", "Var.set")
+    def c_var_assign(self, st: Stmt):
+        # Any C expression, evaluated for its side effects (simulator: `Var.Assign 1+2` is fine).
+        expr = hll.one_arg(self._rest(st))
+        if expr is not None:
+            self.hll.run(expr)
+
+    @command("Var.NEWGLOBAL", "Var.NEW")
+    def c_var_newglobal(self, st: Stmt):
+        self.hll.declare(self._rest(st), None)
+
+    @command("Var.NEWLOCAL")
+    def c_var_newlocal(self, st: Stmt):
+        # Visible here and in what this script or subroutine calls, like LOCAL macros; gone on
+        # return (simulator, GOSUB).
+        f = self.frame.call_level() if self.frame else None
+        if f is None:
+            self.hll.declare(self._rest(st), None)
+            return
+        if f.hll is None:
+            f.hll = {}
+        self.hll.declare(self._rest(st), f.hll)
 
     @command("AREA.Create")
     def c_area_create(self, st: Stmt):
@@ -1282,6 +1366,7 @@ class Interpreter:
     def c_symreset(self, st: Stmt):
         self.symbols.clear()
         self.new_symbols.clear()
+        self._set_debug(None)                      # simulator: the ELF's symbols are gone too
 
     # ================================================================ target commands
     @command("SYStem.CPU", target=True)
@@ -1488,10 +1573,31 @@ class Interpreter:
         self.backend.log("load", file=path.name, kind=kind, segments=len(segs),
                          bytes=sum(len(d) for _, d in segs))
 
-    @command("Data.LOAD.Elf", connected=True)
+    @command("Data.LOAD.Elf", target=True)
     def c_load_elf(self, st):
+        # Simulator: /NoCODE loads only the symbols and works with the target down; /NosYmbol
+        # loads only the code; /NoClear adds to the symbols already loaded.
+        opts = [a.upper() for a in st.args if lexer.is_option(a)]
+        if not any(o.startswith("/NOCODE") or o == "/NC" for o in opts):
+            self._need_target(st.canon)
         self._load(st, "elf")
+        if any(o.startswith("/NOSY") or o == "/NS" for o in opts):
+            return
+        keep = any(o.startswith("/NOCL") for o in opts)
+        path = self.resolve_host_path(self._raw_args(st.args)[0])
+        if not debuginfo.HAVE_ELFTOOLS:
+            self._set_debug(None, debuginfo.MISSING)
+        else:
+            dbg = self.hll.scope.debug if keep and self.hll.scope.debug is not None else debuginfo.DebugInfo()
+            dbg.load(path)
+            self._set_debug(dbg)
         self.elf_loaded = True
+
+    def _set_debug(self, dbg, note: str = ""):
+        self.hll.scope.debug = dbg
+        self.hll.scope.debug_note = note
+        self.hll.changed()
+        self.elf_loaded = dbg is not None or bool(note)
 
     @command("Data.LOAD.Binary", connected=True)
     def c_load_bin(self, st):

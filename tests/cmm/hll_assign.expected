@@ -1,0 +1,14 @@
+2A 2C 0DEADBF00 1F (x = 5, y = 3, z = 1000) 0FFFFFFFFFFFFFFFF
+bye 6F 4.5 GREEN 2A
+4D
+0F 0FF (0, 7, 0) ("xy", "") xy 2.0 world
+(value = 1, next = 0x200000B8, name = "one")
+(a = 0, b = 0, c = 8, d = 0) 0C 2 8 4 0C
+5 TRUE  FALSE
+redeclared 0
+retyped 2C 1
+0FFFFFFFF80000000 -2147483648
+in sub TRUE  4
+sub lo 9
+back 4 FALSE
+down 8

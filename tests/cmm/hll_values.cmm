@@ -1,0 +1,37 @@
+; Var.VALUE() and friends on the test program's debug info (tests/elf/vars.elf)
+SYStem.CPU CortexM4
+SYStem.Up
+&d=OS.PPD()
+Data.LOAD.Elf "&d/../elf/vars.elf"
+; integers: signed values are sign-extended, unsigned are not
+PRINT Var.VALUE(g_int) " " Var.VALUE(g_uint) " " Var.VALUE(g_u8) " " Var.VALUE(g_s8) " " Var.VALUE(g_s16) " " Var.VALUE(g_u16)
+PRINT Var.VALUE(g_s64) " " Var.VALUE(g_u64) " " Var.VALUE(g_char) " " Var.VALUE(g_bool) " " Var.VALUE(g_color)
+; C arithmetic on a 32-bit target
+PRINT Var.VALUE(g_uint*0x10) " " Var.VALUE(g_u8+g_u8) " " Var.VALUE(0xFFFFFFFF+1) " " Var.VALUE(~g_u8) " " Var.VALUE(-1) " " Var.VALUE(1<<40)
+PRINT Var.VALUE(g_uint+1) " " Var.VALUE(g_int*0x10000000) " " Var.VALUE(g_uint>>4) " " Var.VALUE(g_int>>1) " " Var.VALUE(!g_int) " " Var.VALUE(g_int&0xFF)
+PRINT Var.VALUE(2147483647+1) " " Var.VALUE(4294967295) " " Var.VALUE(g_uint/3) " " Var.VALUE(g_int/2) " " Var.VALUE(g_uint>g_int) " " Var.VALUE(g_u64*2)
+PRINT Var.VALUE(-7/2) " " Var.VALUE(-7%3) " " Var.VALUE(10) " " Var.VALUE('A') " " Var.VALUE(g_int<0?1:2) " " Var.VALUE(g_int==-5&&g_u8>100)
+; floats are truncated toward zero
+PRINT Var.VALUE(1.5) " " Var.VALUE(3.9) " " Var.VALUE(-3.9) " " Var.VALUE(g_float>1) " " Var.VALUE(g_float+g_int) " " Var.VALUE(g_double)
+; casts, sizeof
+PRINT Var.VALUE((char)300) " " Var.VALUE((unsigned char)g_int) " " Var.VALUE(((small_t*)0x20000090)->c) " " Var.VALUE(*(int*)0x20000048) " " Var.VALUE((short)g_uint)
+PRINT Var.VALUE(sizeof(int)) " " Var.VALUE(sizeof(small_t)) " " Var.VALUE(sizeof(struct node)) " " Var.VALUE(sizeof(long)) " " Var.VALUE(sizeof(g_pint))
+; structs, unions, bit-fields, arrays, pointers, enums
+PRINT Var.VALUE(g_small.b) " " Var.VALUE(g_small.d) " " Var.VALUE(g_bits.x) " " Var.VALUE(g_bits.y) " " Var.VALUE(g_bits.z) " " Var.VALUE(g_word.bytes[2])
+PRINT Var.VALUE(g_arr[1]) " " Var.VALUE(g_matrix[1][2]) " " Var.VALUE(*g_pint) " " Var.VALUE(g_pint[1]) " " Var.VALUE(g_head->next->value) " " Var.VALUE(g_n1.name[1])
+PRINT Var.VALUE(g_arr) " " Var.VALUE(&g_arr[1]) " " Var.VALUE(main) " " Var.VALUE(&main) " " Var.VALUE(g_fp) " " Var.VALUE(g_color==BLUE) " " Var.VALUE(RED)
+PRINT Var.VALUE(g_arr[4]) " " Var.VALUE(g_arr[-1]) " " Var.VALUE(g_str) " " Var.VALUE(g_pstr[0]) " " Var.VALUE(g_smalls[1].d)
+; addresses and sizes
+PRINT Var.ADDRESS(g_arr) " " Var.SIZEOF(g_arr) " " Var.END(g_arr) " " Var.RANGE(g_arr) " " Var.ADDRESS(g_small.c) " " Var.SIZEOF(g_small)
+PRINT Var.EXIST(g_int) " " Var.EXIST(nosuch) " " Var.EXIST(g_small.c) " " Var.EXIST(g_small.zz) " " Var.EXIST(\nope) " " Var.EXIST(1+2)
+; the same names as PRACTICE symbols
+PRINT g_int " " main " " s_file " " Data.Long(g_int) " " Data.Long(D:g_arr+4) " " ADDRESS.OFFSET(g_int)
+PRINT sYmbol.EXIST(g_int) " " sYmbol.EXIST(main) " " sYmbol.EXIST(s_file) " " sYmbol.EXIST(RED) " " sYmbol.EXIST(nosuch) " " sYmbol.EXIST(s_func) " " sYmbol.EXIST(G_INT) " " sYmbol.EXIST(small_t)
+PRINT sYmbol.BEGIN(g_arr) " " sYmbol.END(g_arr) " " sYmbol.SIZEOF(g_arr) " " sYmbol.SIZEOF(main) " " sYmbol.BEGIN(main) " " sYmbol.END(g_int)
+sYmbol.RESet
+PRINT "after reset " sYmbol.EXIST(g_int)
+Data.LOAD.Elf "&d/../elf/vars.elf" /NosYmbol
+PRINT "nosymbol " sYmbol.EXIST(g_int) " " Data.Long(D:0x20000048)
+SYStem.Down
+Data.LOAD.Elf "&d/../elf/vars5.elf" /NoCODE
+PRINT "dwarf5 nocode " sYmbol.EXIST(g_int) " " Var.SIZEOF(g_arr) " " Var.ADDRESS(g_arr) " " Var.SIZEOF(g_bits)

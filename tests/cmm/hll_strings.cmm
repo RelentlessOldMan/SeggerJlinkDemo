@@ -1,0 +1,28 @@
+; Var.STRing(): C values as TRACE32 displays them (tests/elf/vars.elf)
+SYStem.CPU CortexM4
+SYStem.Up
+&d=OS.PPD()
+Data.LOAD.Elf "&d/../elf/vars.elf"
+PRINT "[" Var.STRing(g_int) "][" Var.STRing(g_uint) "][" Var.STRing(g_u8) "][" Var.STRing(g_s8) "][" Var.STRing(g_char) "][" Var.STRing(g_bool) "]"
+PRINT "[" Var.STRing(g_u64) "][" Var.STRing(g_s64) "][" Var.STRing(g_double) "][" Var.STRing(g_float) "][" Var.STRing(g_color) "]"
+PRINT "[" Var.STRing(g_str) "][" Var.STRing(g_pstr) "][" Var.STRing(g_pint) "][" Var.STRing(g_fp) "][" Var.STRing(main) "]"
+PRINT "[" Var.STRing(g_n1) "]"
+PRINT "[" Var.STRing(g_arr) "]"
+PRINT "[" Var.STRing(g_small) "]"
+PRINT "[" Var.STRing(g_smalls) "]"
+PRINT "[" Var.STRing(g_bits) "]"
+PRINT "[" Var.STRing(g_head->name) "][" Var.STRing(g_pstr[0]) "][" Var.STRing(*g_pint) "][" Var.STRing(g_n1.next) "][" Var.STRing(*g_head) "]"
+PRINT "[" Var.STRing(1+2) "][" Var.STRing(g_float*3) "][" Var.STRing(g_double/3) "][" Var.STRing(g_color==BLUE) "]"
+; floating-point formats: 17 significant digits for double, 8 for float
+Var.Assign g_double=1e6
+PRINT "[" Var.STRing(g_double) "][" Var.STRing(g_double*10) "][" Var.STRing(1e15) "][" Var.STRing(123456789012345678.) "]"
+PRINT "[" Var.STRing(0.001) "][" Var.STRing(1e-4) "][" Var.STRing(1e-5) "][" Var.STRing(1e-7) "][" Var.STRing(1.0/3) "][" Var.STRing(1e100) "]"
+PRINT "[" Var.STRing(12345678.9) "][" Var.STRing(0.1) "][" Var.STRing(100.) "][" Var.STRing(1.e3) "][" Var.STRing(.5) "][" Var.STRing(7/2.) "][" Var.STRing(-0.5) "][" Var.STRing(123456.789) "]"
+Var.Assign g_float=0.3
+PRINT "[" Var.STRing(g_float) "]"
+Var.Assign g_float=3.4e38
+PRINT "[" Var.STRing(g_float) "]"
+Var.Assign g_float=2.5e6
+PRINT "[" Var.STRing(g_float) "]"
+Var.Assign g_float=0.1
+PRINT "[" Var.STRing(g_float) "]"

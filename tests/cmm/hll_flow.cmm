@@ -1,0 +1,50 @@
+; Var.IF / Var.WHILE: one C condition (no spaces outside parentheses), body on the next line
+Var.NEWGLOBAL int \i
+Var.WHILE \i<3
+(
+  PRINT "i=" Var.VALUE(\i)
+  Var.Assign \i++
+)
+&n=3
+Var.IF \i==&n
+  PRINT "eq"
+Var.IF (\i>1)&&(\i<5)
+  PRINT "range"
+Var.IF (\i == 0)
+  PRINT "wrong"
+ELSE
+  PRINT "else"
+Var.Assign \i=2
+Var.IF \i==1
+  PRINT "one"
+ELSE IF 1==1
+  PRINT "practice elif"
+ELSE
+  PRINT "other"
+Var.IF \i==1
+  PRINT "one"
+ELSE Var.IF \i==2
+  PRINT "var elif"
+ELSE
+  PRINT "other"
+Var.IF \i==0
+(
+  PRINT "block"
+)
+ELSE
+(
+  PRINT "else block"
+)
+Var.WHILE \i<6
+  Var.Assign \i++
+PRINT "while " Var.VALUE(\i)
+IF Var.VALUE(\i)==6
+  Var.IF \i==6
+    PRINT "nested"
+Var.NEWGLOBAL int \n
+RePeaT 4
+(
+  Var.IF (\n%2)==0
+    PRINT "even " Var.VALUE(\n)
+  Var.Assign \n++
+)

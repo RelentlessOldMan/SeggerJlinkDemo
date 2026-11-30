@@ -12,3 +12,4 @@ tests/corpus/** -text
 # Binary / index artifacts.
 *.idx binary
 *.bin binary
+*.elf binary

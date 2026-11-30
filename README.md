@@ -43,8 +43,8 @@ git clone https://github.com/RelentlessOldMan/SeggerJlinkDemo.git
 cd SeggerJlinkDemo
 python -m venv .venv
 .venv\Scripts\activate          # Linux/macOS: source .venv/bin/activate
-pip install -e .[dev]
-python -m pytest -q             # optional: about 1 s
+pip install -e .[dev]           # add ,elf for debug symbols and Var, ,jlink for the J-Link
+python -m pytest -q             # optional: about 3 s
 ```
 
 ## Analyse a script collection
@@ -121,6 +121,19 @@ It also ranks blockers: "this command appears in N blocked scripts and is the on
 
 **Running this on your own scripts** is the best way to decide what to add next — the report is anonymized (shapes and counts only, with a leak guard), so it is safe to share even when the scripts are not. See [docs/evaluate-scripts.md](docs/evaluate-scripts.md) for the exact commands, the privacy rules, and a copy-paste prompt for driving it with an AI coding agent.
 
+## Debug symbols and C expressions (`Var`)
+
+Needs `pip install -e .[elf]` (adds `pyelftools`). After `Data.LOAD.Elf <file>`, cmmrun reads the ELF's symbol table and DWARF debug info (DWARF 2 to 5), so scripts can use the program's variables:
+
+- **Symbols as addresses:** `Data.Long(g_counter)`, `sYmbol.EXIST()`, `sYmbol.BEGIN()` / `END()` / `SIZEOF()`.
+- **C expressions:** `Var.VALUE()`, `Var.STRing()`, `Var.ADDRESS()`, `Var.END()`, `Var.RANGE()`, `Var.SIZEOF()` and `Var.EXIST()`, with C types, casts, `sizeof`, structs, unions, bit-fields, arrays, pointers and enums, evaluated as on a 32-bit Arm target.
+- **Writes:** `Var.Assign` / `Var.set` (`=`, `+=`, `++`, string to char array, struct copy, bit-field read-modify-write).
+- **Debugger-side variables:** `Var.NEWGLOBAL` / `Var.NEWLOCAL` / `Var.NEW` declare `\name` variables of any C type, with no target needed.
+- **Control flow:** `Var.IF` / `Var.WHILE` take a C condition, with the body on the next line.
+- `Data.LOAD.Elf` options: `/NoCODE` loads symbols only, even with the target down; `/NosYmbol` loads code only; `/NoClear` keeps the symbols already loaded.
+
+A Var command takes one argument, and spaces split arguments, as in TRACE32: `Var.Assign \x=\x+1` works, but `Var.Assign \x=\x + 1` is "no more arguments expected". Put spaced expressions in parentheses. The output of `tests/cmm/hll_*.cmm` is checked against the TRACE32 simulator. Without `pyelftools`, scripts that use symbols from a loaded ELF are refused (exit 5), not run wrong.
+
 ## The J-Link backend and its safety rules
 
 Needs `pip install -e .[jlink]` and the J-Link Software Pack from SEGGER. Copy [examples/target.example.yaml](examples/target.example.yaml) to `target.yaml` (gitignored), fill in the probe serial from `cmmrun probes`, then:
@@ -150,6 +163,7 @@ Other SEGGER probes, such as the J-Link built into a dev kit, may be plugged int
 python -m pytest -q
 python tools/build_vocab.py <dir of pdftotext outputs of the public PRACTICE manuals>
 python tools/t32sim.py --record tests/cmm      # re-record golden output (needs the TRACE32 simulator)
+python tools/build_test_elf.py                 # rebuild tests/elf/*.elf (needs arm-none-eabi-gcc; the ELFs are committed)
 ```
 
 `tools/t32sim.py` runs a script headless in the TRACE32 Arm simulator (`t32marm`) and captures what it prints. Use it to settle any question about PRACTICE behaviour: write a small script, run it, and add it to `tests/cmm/` with its recorded output.

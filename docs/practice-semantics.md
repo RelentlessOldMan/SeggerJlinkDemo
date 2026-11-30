@@ -83,6 +83,21 @@ Items marked *(manual)* come from the public PRACTICE manuals and have not been 
 - `Register.Set PC 0x400`, then `Register(PC)` = `400`. `STATE.RUN()` is FALSE while halted.
 - Expressions work inside addresses: `Data.Long(SD:&addr+4)`.
 
+## Var: C expressions on debug symbols (after `Data.LOAD.Elf`)
+Checked with `tests/elf/vars.elf` (Cortex-M4, GCC, DWARF 4 and 5); see `tests/cmm/hll_*.cmm`.
+- **Arguments.** Spaces split arguments, outside parentheses and strings. A word starting with `=` joins the word before it, and a lone `=` also joins the word after it: `Var.Assign \x = \x*3` and `\x =3` are one argument, but `\x=\x * 3`, `\x= 3`, `\x += 3` and `\x = 3 + 4` are "no more arguments expected". Inside a function's parentheses anything goes: `Var.VALUE(\x * 3)`. `Var.Assign \i=1 \j=2` is an error. An empty `Var.Assign` does nothing.
+- **Var.IF / Var.WHILE** take one argument, by the same rule, and have no inline body (`Var.IF c PRINT x` is an error; `Var.IF c (` is a block-nesting error). The body is on the next line, or in a `( )` block. `ELSE`, `ELSE IF <practice>` and `ELSE Var.IF <c>` chain as with IF.
+- **Literals.** C rules, except that `10.` is the decimal integer 10 (as in PRACTICE), `1.e3`, `1e3` and `.5` are floats, and `0x10.` is a syntax error. Plain `char` is unsigned; `long` is 32 bits.
+- **Var.VALUE** prints integers in hex, sign-extended to 64 bits when the C type is signed (`-5` prints `0FFFFFFFFFFFFFFFB`). Floats are truncated toward zero. An array or function gives its address.
+- **Var.STRing** prints C values: decimal integers, `TRUE`/`FALSE` for `_Bool`, enum names, `0x...` for pointers, string contents for char arrays, `(a = 1, b = 2)` for structs and `(10, 20)` for arrays. Doubles have 17 significant digits and floats 8, with exponents in multiples of 3 (`10.0e+6`, `100.0e-6`) outside about 1e-3 to 1e7.
+- **Var.ADDRESS / END / RANGE** print `D:0x...`. **Var.SIZEOF** is hex. **Var.EXIST** is FALSE for anything that does not evaluate, including a missing struct member.
+- **Bare symbols** in PRACTICE expressions are addresses: a variable is `D:`, a function `P:` (Thumb bit cleared). Static file-scope symbols work too. `sYmbol.SIZEOF(main)` is the symbol-table size; `sYmbol.END` is `BEGIN + size - 1`.
+- **Errors**, as TRACE32 words them: `symbol not found` (also for any target name when no ELF is loaded), `no field zz in structure`, `illegal cast to struct`, `array index out of range` (for `\` variables only; target arrays are not bounds-checked), `expression has no address`, `target system down` (reading target variables after `SYStem.Down`; `\` variables still work).
+- **`\` variables.** `Var.NEWGLOBAL <type> \name[=value]` takes any C type, including `int[3]` and `char[2][8]`, and starts at zero. Declaring again resets the value and may change the type. `Var.NEWLOCAL` is like LOCAL: subroutines see it, a subroutine's own NEWLOCAL shadows it, and it is gone after RETURN. `Var.NEW` is the same as NEWGLOBAL.
+- **`Data.LOAD.Elf` options.** `/NoCODE` loads symbols only, and works with the target down. `/NosYmbol` loads code only (afterwards `sYmbol.EXIST` is FALSE). `/NoClear` adds symbols to the ones already loaded. `sYmbol.RESet` drops them.
+- `Var.View <name>` with an unknown name is silent (cmmrun shows nothing, with a warning).
+- *(cmmrun)* `Var.Assign g_int="text"`: the simulator silently skips this write. cmmrun stops with an error instead, because a skipped write on hardware is worse.
+
 ## Paths
 - `~~~~` is the directory of the running script. `~~` is the TRACE32 system directory (cmmrun refuses it). `~~~` is the temp directory.
 - A script path without an extension gets `.cmm`. Relative paths are tried against the working directory, then against the calling script's directory.

@@ -83,11 +83,29 @@ def _cmd_match(v: Vocab, cmd: str) -> Match:
 
 def functions_in(s: str) -> list[str]:
     """Function-call names in an expression (outside strings)."""
+    if "(" not in s:
+        return []
+    for start, lp, rp in reversed(lexer.hll_calls(s)):     # Var.VALUE(<C expression>)
+        s = s[:lp + 1] + s[rp:]
     no_str = re.sub(r'"(?:[^"]|"")*"', '""', s)
     return FUNC_RE.findall(no_str)
 
 
-MAX_INLINE = 64     # statements chained on one line (`IF a IF b ...`, `( ( (`); deeper is an issue
+def else_if(args, v: Vocab) -> str:
+    """For ELSE's arguments: "IF" for `ELSE IF c`, "Var.IF" for `ELSE Var.IF c` (simulator: a C
+    condition chains like ELSE IF), else ""."""
+    if not args:
+        return ""
+    if args[0].upper() == "IF":
+        return "IF"
+    if "." in args[0] and args[0][:1] in "Vv":
+        m = v.command(args[0])
+        if m.status == "known" and m.canon == "Var.IF":
+            return "Var.IF"
+    return ""
+
+
+MAX_INLINE = 64    # statements chained on one line (`IF a IF b ...`, `( ( (`); deeper is an issue
 
 
 def parse_statement(code: str, lineno: int, v: Vocab, _depth: int = 0) -> Stmt | None:
@@ -129,7 +147,7 @@ def parse_statement(code: str, lineno: int, v: Vocab, _depth: int = 0) -> Stmt |
         # `IF cond (`, `ELSE (`, `WHILE cond (`: the block opens on this line
         st.inline = Stmt("block_open", lineno, "(")
         args = args[:-1]
-    elif canon in INLINE_AFTER_FIRST or (canon == "ELSE" and args and args[0].upper() != "IF"):
+    elif canon in INLINE_AFTER_FIRST or (canon == "ELSE" and args and not else_if(args, v)):
         head = args[:1] if canon != "ELSE" else []
         rest = args[len(head):]
         if rest:

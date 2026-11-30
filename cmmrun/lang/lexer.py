@@ -177,6 +177,51 @@ def split_args(s: str) -> list[str]:
     return toks
 
 
+C_CHAR_RE = re.compile(r"'(?:\\[^']+|[^'\\])'")
+HLL_CALL_RE = re.compile(r"(?<![A-Za-z0-9_.&%])(?:[Vv][Aa][Rr]|[Vv])\.[A-Za-z][A-Za-z0-9_.]*\(")
+
+
+def paren_end(s: str, i: int) -> int:
+    """Index of the `)` matching the `(` at s[i], skipping strings and C character literals
+    (`'a'`, `'\\n'`); -1 when it is not closed."""
+    depth, n = 0, len(s)
+    while i < n:
+        c = s[i]
+        if c == '"':
+            j = i + 1
+            while j < n and not (s[j] == '"' and s[j - 1] != "\\"):
+                j += 1
+            i = j + 1
+            continue
+        if c == "'":
+            m = C_CHAR_RE.match(s, i)
+            if m:
+                i = m.end()
+                continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def hll_calls(s: str) -> list[tuple[int, int, int]]:
+    """`Var.xxx(` calls: (start, index of `(`, index of `)`). Their argument is a C expression,
+    not PRACTICE, so tokenizers and function scanners must not look inside."""
+    out = []
+    pos = 0
+    while m := HLL_CALL_RE.search(s, pos):
+        end = paren_end(s, m.end() - 1)
+        if end < 0:
+            break
+        out.append((m.start(), m.end() - 1, end))
+        pos = end + 1
+    return out
+
+
 def macros_in(s: str) -> list[str]:
     """Macro names referenced in text (`&name` or `&(name)`), in order of appearance."""
     return [m.group(1) or m.group(2) for m in MACRO_RE.finditer(s)]
