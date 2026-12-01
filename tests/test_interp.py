@@ -404,3 +404,50 @@ def test_preflight_accepts_symbols_when_an_elf_is_loaded(tmp_path, capsys):
     code, err = _run_cli(tmp_path, f'SYStem.Up\nData.LOAD.Elf "{ELF}" /NosYmbol\n'
                                    "PRINT Data.Long(g_int)\nENDDO\n", capsys)
     assert code == 5 and "g_int" in err
+
+
+def test_os_hidden_waits(tmp_path):
+    py = f'"{sys.executable}" -c'
+    it = run(tmp_path, f'OS.Hidden {py} "import time; time.sleep(0.3); open(\'h.txt\',\'w\')"\n'
+                       'PRINT OS.FILE("h.txt")\nOS.Hidden\nENDDO\n')
+    assert it.out_lines == ["TRUE "]          # simulator: waits; a bare OS.Hidden is no error
+
+
+@pytest.mark.parametrize("text,match", [
+    ("RADIX.Decimal\nPRINT 1F\nENDDO\n", "locked in current radix mode"),
+    ("RADIX.Decimal\nPRINT 1e3\nENDDO\n", "locked in current radix mode"),
+    ("PRINT EOF(1)\nENDDO\n", "no actual parameter expected"),
+    ("PRINT FORMAT.FLOAT(8.,2.,10.)\nENDDO\n", "expected FLOAT"),
+    ("PRINT FORMAT.FLOAT(8.,2.)\nENDDO\n", "more parameter required"),
+    ("PRINT sYmbol.FUNCTION(0x0)\nENDDO\n", "expected ADDRESS"),
+    ('SYStem.Up\nData.LOAD.PureHex "x.hex"\nENDDO\n', "expression expected"),
+    ('SYStem.Up\nData.LOAD.PureHex "nosuch.hex" 0x0\nENDDO\n', "file not found"),
+    ("SYStem.Up\nPER.Set.simple D:0x100 %Long\nENDDO\n", "no value"),    # TRACE32: silently nothing
+])
+def test_quick_win_errors(tmp_path, text, match):
+    (tmp_path / "x.hex").write_text("01\n")
+    fails(tmp_path, text, match)
+
+
+def test_purehex_bad_character(tmp_path):
+    (tmp_path / "p.hex").write_bytes(b"01 02 0x03\n")
+    fails(tmp_path, 'SYStem.Up\nData.LOAD.PureHex "p.hex" D:0x100\nENDDO\n', r"character \(78 H\), offset 7\.")
+
+
+def test_format_float_huge_is_unsupported(tmp_path):
+    from cmmrun.interp.values import UnsupportedError
+    assert isinstance(fails(tmp_path, "PRINT FORMAT.FLOAT(12.,4.,1.0e10)\nENDDO\n", "exponent"), UnsupportedError)
+
+
+def test_radix_is_global(tmp_path):
+    # simulator: RADIX.Decimal in a called script stays in force for the caller
+    (tmp_path / "dec.cmm").write_text("RADIX.Decimal\nENDDO\n")
+    it = run(tmp_path, "PRINT 9+1\nDO dec.cmm\nPRINT 9+1\nSETUP.RADIX Hex\nPRINT 9+1\nENDDO\n")
+    assert it.out_lines == ["0A", "10", "0A"]
+
+
+def test_read_with_macro_channel(tmp_path):
+    (tmp_path / "t.txt").write_text("a\nb\n")
+    it = run(tmp_path, '&ch=1\nOPEN #&ch "t.txt" /Read\nREAD #&ch %LINE &l\nREAD #&ch %LINE &l\n'
+                       'PRINT "&l"\nENDDO\n')
+    assert it.out_lines == ["b"]

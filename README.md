@@ -30,7 +30,7 @@ The interpreter's behaviour is checked against the real thing: the scripts in `t
 | `loadsave.cmm` | save a region to a host file, reload it elsewhere, verify | TRACE32 simulator |
 | `run.cmm` | reset to the vector table, run to an address, read result | mock backend (the free simulator cannot execute) |
 
-Note the PRACTICE gotcha these lean on: numbers are **hex by default**, so a loop bound like `16` means `0x16` (22). Write `16.` for decimal. See [docs/practice-semantics.md](docs/practice-semantics.md).
+Note the PRACTICE gotcha these lean on: numbers are **hex by default**, so a loop bound like `16` means `0x16` (22). Write `16.` for decimal, or switch with `RADIX.Decimal` (global, as in TRACE32). See [docs/practice-semantics.md](docs/practice-semantics.md).
 
 See [PLAN.md](PLAN.md) for the design and [docs/practice-semantics.md](docs/practice-semantics.md) for the language notes.
 
@@ -125,11 +125,12 @@ It also ranks blockers: "this command appears in N blocked scripts and is the on
 
 Needs `pip install -e .[elf]` (adds `pyelftools`). After `Data.LOAD.Elf <file>`, cmmrun reads the ELF's symbol table and DWARF debug info (DWARF 2 to 5), so scripts can use the program's variables:
 
-- **Symbols as addresses:** `Data.Long(g_counter)`, `sYmbol.EXIST()`, `sYmbol.BEGIN()` / `END()` / `SIZEOF()`.
+- **Symbols as addresses:** `Data.Long(g_counter)`, `sYmbol.EXIST()`, `sYmbol.BEGIN()` / `END()` / `SIZEOF()`, and `sYmbol.FUNCTION()` (the function holding an address).
 - **C expressions:** `Var.VALUE()`, `Var.STRing()`, `Var.ADDRESS()`, `Var.END()`, `Var.RANGE()`, `Var.SIZEOF()` and `Var.EXIST()`, with C types, casts, `sizeof`, structs, unions, bit-fields, arrays, pointers and enums, evaluated as on a 32-bit Arm target.
 - **Writes:** `Var.Assign` / `Var.set` (`=`, `+=`, `++`, string to char array, struct copy, bit-field read-modify-write).
 - **Debugger-side variables:** `Var.NEWGLOBAL` / `Var.NEWLOCAL` / `Var.NEW` declare `\name` variables of any C type, with no target needed.
 - **Control flow:** `Var.IF` / `Var.WHILE` take a C condition, with the body on the next line.
+- **Output:** `Var.PRINT` prints C values (with `%Hex` / `%Decimal`) and quoted text on one line.
 - `Data.LOAD.Elf` options: `/NoCODE` loads symbols only, even with the target down; `/NosYmbol` loads code only; `/NoClear` keeps the symbols already loaded.
 
 A Var command takes one argument, and spaces split arguments, as in TRACE32: `Var.Assign \x=\x+1` works, but `Var.Assign \x=\x + 1` is "no more arguments expected". Put spaced expressions in parentheses. The output of `tests/cmm/hll_*.cmm` is checked against the TRACE32 simulator. Without `pyelftools`, scripts that use symbols from a loaded ELF are refused (exit 5), not run wrong.
@@ -154,7 +155,7 @@ Other SEGGER probes, such as the J-Link built into a dev kit, may be plugged int
 - **An unpowered target is a clean exit 3** (VTref below `min_vtref_mv`). VTref is checked every time the script connects.
 - **Flash:** between `FLASH.ReProgram ALL` (or `FLASH.Program`, `FLASH.AUTO`) and `... OFF`, writes inside the `FLASH.Create` ranges (or the device's flash, from the J-Link device database) are collected and programmed in one J-Link flash download. Writes elsewhere, e.g. to RAM, happen at once.
 - `SYStem.CONFIG.DEBUGPORTTYPE SWD|JTAG` and `SYStem.JtagClock` override `interface` and `speed` from `target.yaml`. A clock without a unit is in Hz, as in TRACE32; `RTCK` means adaptive clocking.
-- **Host commands:** `OS.Area`, `OS.Window` and `OS.Command` run on the PC, as in TRACE32, and each is echoed to stderr. `--no-host-commands` skips them (with a warning); `--dry-run` always skips them.
+- **Host commands:** `OS.Area`, `OS.Window`, `OS.Hidden` and `OS.Command` run on the PC, as in TRACE32, and each is echoed to stderr. `--no-host-commands` skips them (with a warning); `--dry-run` always skips them.
 - `run` checks the whole script tree before it touches the target. Unsupported means exit code 5, and a broken script exit code 2, with no connection made.
 
 ## Development

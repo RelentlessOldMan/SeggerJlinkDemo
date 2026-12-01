@@ -1,0 +1,61 @@
+; EOF(), RADIX, TERM window setup, fixed-endian reads, PER.Set.simple, FORMAT.FLOAT, PureHex
+SYStem.CPU CortexM4
+SYStem.Up
+&d=OS.PPD()
+; EOF() turns TRUE only when a READ finds nothing left
+PRINT "eof0 " EOF()
+OPEN #1 "&d/data/two.txt" /Read
+READ #1 %LINE &l
+PRINT "[&l] " EOF()
+READ #1 %LINE &l
+PRINT "[&l] " EOF()
+READ #1 %LINE &l
+PRINT "[&l] " EOF()
+CLOSE #1
+OPEN #1 "&d/data/empty.txt" /Read
+PRINT "empty " EOF()
+READ #1 %LINE &l
+PRINT "empty [&l] " EOF()
+CLOSE #1
+; window setup only
+TERM.Mode VT100
+TERM.Mode
+TERM.GATE
+; fixed byte order, whatever the target's
+Data.Set D:0x20000000 %Long 0x12345678
+PRINT Data.Long.LittleEndian(D:0x20000000) " " Data.Long.BigEndian(D:0x20000000)
+PRINT Data.Word.BigEndian(D:0x20000000) " " Data.Word.LittleEndian(D:0x20000002) " " Data.Short.BigEndian(D:0x20000000)
+PRINT Data.Quad.BigEndian(D:0x20000000) " " Data.Quad.LittleEndian(D:0x20000000)
+PRINT Data.Long.LE(D:0x20000000) " " Data.Long.BE(D:0x20000000) " " Data.Word.BE(D:0x20000000)
+; PER.Set.simple writes like Data.Set
+PER.Set.simple D:0x20000010 %Long 0x11223344
+PER.Set.simple D:0x20000014 %Word 0xAABB
+PER.Set.simple D:0x20000018 %Byte 1 2 3
+PRINT Data.Long(D:0x20000010) " " Data.Long(D:0x20000014) " " Data.Long(D:0x20000018)
+PER.Set.simple D:0x20000010 %BE %Long 0x11223344
+PER.Set.simple D:0x20000020--0x2000002F %Long 0x55 /Verify
+PRINT Data.Long(D:0x20000010) " " Data.Long(D:0x20000020) " " Data.Long(D:0x2000002C)
+; FORMAT.FLOAT(width, precision, float)
+PRINT FORMAT.FLOAT(10.,3.,1.5) "|" FORMAT.FLOAT(1.,2.,3.14159) "|" FORMAT.FLOAT(8.,0.,2.5) "|"
+PRINT FORMAT.FLOAT(8.,2.,-2.005) "|" FORMAT.FLOAT(10,3,1.5) "|" FORMAT.FLOAT(5.,3.,123.456) "|"
+PRINT FORMAT.FLOAT(8.,-1.,1.5) "|" FORMAT.FLOAT(12.,4.,1.0e-5) "|" FORMAT.FLOAT(4.,1.,0.15) "|" FORMAT.FLOAT(4.,1.,0.25) "|"
+PRINT FORMAT.FLOAT(2.,2.,-1.5) "|"
+; PureHex: hex digit pairs; a range cuts the load short
+Data.LOAD.PureHex "&d/data/pure.hex" D:0x20000040
+PRINT Data.Long(D:0x20000040) " " Data.Long(D:0x20000044)
+Data.LOAD.PureHex "&d/data/pure.hex" D:0x20000050--0x20000052
+PRINT Data.Long(D:0x20000050)
+; RADIX.Decimal: bare literals are decimal (0x stays hex); RADIX() is 10 then
+PRINT 9+1 " " RADIX()
+RADIX.Decimal
+PRINT 9+1 " " 0x10+1 " " 10*2 " " 7/2 " " 0y11+1 " " RADIX()
+&y=10+5
+PRINT "&y"
+Data.Set D:0x20000060 %Long 100
+PRINT Data.Long(D:0x20000060)
+RADIX.Hex
+PRINT 9+1 " " RADIX()
+RADIX.Decimal
+RADIX
+PRINT 9+1
+ENDDO

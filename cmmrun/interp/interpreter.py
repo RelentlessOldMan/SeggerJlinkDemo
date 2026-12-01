@@ -288,6 +288,7 @@ class Frame:
 class Files:
     def __init__(self):
         self.h: dict[str, dict] = {}
+        self.last_eof = False          # EOF(): did the last READ (on any channel) hit the end?
 
     def open(self, ch: str, path: pathlib.Path, mode: str):
         if mode == "r":
@@ -306,7 +307,8 @@ class Files:
 
     def readline(self, ch: str) -> str:
         f = self._get(ch)
-        if f["pos"] >= len(f["lines"]):
+        self.last_eof = f["pos"] >= len(f["lines"])
+        if self.last_eof:
             f["eof"] = True
             return ""
         f["pos"] += 1
@@ -344,7 +346,7 @@ TARGET_COMMANDS: set[str] = set()   # talk to the target (the rest is pure langu
 NEEDS_CONNECTION: set[str] = set()  # fail with a target error unless SYStem.Up was done
 
 IGNORED = set("""
-Data WinTABS sYmbol.CASE TERM.METHOD TERM.SIZE TERM.CLOSE
+Data WinTABS sYmbol.CASE TERM.METHOD TERM.SIZE TERM.CLOSE TERM.Mode TERM.GATE
 WinPAGE.Create WinPAGE.Delete WinPAGE.RESet WinPAGE.select WinPAGE.REName
 WinCLEAR WinPOS WinPAGE WinRESIZE WinTOP WinEXT WinOverlay WinFreeze WinPrint
 AREA AREA.view AREA.Select AREA.CLEAR AREA.Delete AREA.CLOSE AREA.OPEN AREA.RESet
@@ -900,7 +902,8 @@ class Interpreter:
         c = st.canon
         if c in ("LOCAL", "PRIVATE", "GLOBAL"):
             return self.c_declare(st)
-        if c in ("ENTRY", "PARAMETERS", "RETURNVALUES", "ENTER"):
+        if c in ("ENTRY", "PARAMETERS", "RETURNVALUES", "ENTER", "READ"):
+            # their &names are targets, not text to substitute (READ #1 &l twice reads two lines)
             return getattr(self, "c_" + c.lower())(st)
         if "&" in st.text:
             st2 = parse_statement(self.substitute(st.text), st.lineno, self.vocab)
@@ -1172,7 +1175,7 @@ class Interpreter:
     def c_read(self, st: Stmt):
         if not st.args:
             raise PracticeError("READ #<n> expected")
-        ch = st.args[0].lstrip("#")
+        ch = self.substitute(st.args[0]).lstrip("#")
         rest = st.args[1:]
         line_mode = bool(rest) and rest[0].startswith("%") and _fmt_name(rest[0]) == "LINE"
         names = [a.lstrip("&") for a in rest if a.startswith("&")]
@@ -1248,15 +1251,17 @@ class Interpreter:
                     + "".join(line + "\n" for line in body) + "\nENDDO\n")
 
     # ================================================================ host commands
-    HOST_WAITS = {"OS.Area": True, "OS.Window": True, "OS.Command": False}
+    HOST_WAITS = {"OS.Area": True, "OS.Window": True, "OS.Hidden": True, "OS.Command": False}
 
-    @command("OS.Area", "OS.Window", "OS.Command")
+    @command("OS.Area", "OS.Window", "OS.Hidden", "OS.Command")
     def c_oscmd(self, st: Stmt):
         """Run a host command through the shell, in the current directory. Simulator: OS.Area and
-        OS.Window wait for it, OS.Command does not; a failing or missing program is not an error;
+        OS.Window and OS.Hidden wait for it, OS.Command does not; a bare OS.Hidden does nothing; a failing or missing program is not an error;
         the output goes to a window, not to PRINT (cmmrun shows it on stderr)."""
         line = st.text.strip()[len(st.cmd):].strip()
         if not line:
+            if st.canon == "OS.Hidden":
+                return
             raise PracticeError(f"{st.canon} <command> expected")
         if not self.host_commands:
             self.warnings.append(f"{st.canon} not run (host commands are off): {line}")
@@ -1298,6 +1303,22 @@ class Interpreter:
         expr = hll.one_arg(self._rest(st))
         if expr is not None:
             self.hll.run(expr)
+
+    @command("Var.PRINT")
+    def c_var_print(self, st: Stmt):
+        """Var.PRINT [%Hex|%Decimal] <c expr> ["text"] ...: one line, the parts joined. Simulator:
+        a char array lists its elements (`(104, 101, ...)`), %Hex shows `0xFFFFFFFB`, a bare
+        Var.PRINT prints an empty line."""
+        parts, radix = [], None
+        for a in hll.c_args(self._rest(st)):
+            if a.startswith("%"):
+                name = _fmt_name(a)
+                radix = "hex" if name == "Hex" else "dec" if name == "Decimal" else radix
+            elif len(a) >= 2 and a[0] == a[-1] == '"':
+                parts.append(a[1:-1])
+            else:
+                parts.append(self.hll.string(a, char_text=False, radix=radix))
+        self.emit("".join(parts), False)
 
     @command("Var.NEWGLOBAL", "Var.NEW")
     def c_var_newglobal(self, st: Stmt):
@@ -1477,7 +1498,7 @@ class Interpreter:
         args = self._raw_args(st.args)
         self.backend.step(to_int(self.eval(" ".join(args))) if args else 1)
 
-    @command("Data.Set", connected=True)
+    @command("Data.Set", "PER.Set.simple", connected=True)
     def c_dataset(self, st: Stmt):
         items = self._items(st)
         if not items or items[0][0] != "val":
@@ -1505,7 +1526,8 @@ class Interpreter:
             else:
                 payload += (to_int(x) & ((1 << (8 * size)) - 1)).to_bytes(size, order)
         if not payload:
-            raise PracticeError("Data.Set: no value")
+            # TRACE32 silently does nothing here; a skipped write is worse than an error
+            raise PracticeError(f"{st.canon}: no value")
         if isinstance(where, Rng):
             access, lo, n = where.lo.access, where.lo.v, where.hi - where.lo.v + 1
             if n <= 0:
@@ -1610,6 +1632,54 @@ class Interpreter:
     @command("Data.LOAD.Srecord", "Data.LOAD.S3record", connected=True)
     def c_load_srec(self, st):
         self._load(st, "srecord")
+
+    @command("Data.LOAD.PureHex", connected=True)
+    def c_load_purehex(self, st):
+        """Data.LOAD.PureHex <file> <address|range>: hex digit pairs, whitespace ignored, loaded
+        in order. Simulator: the address is required; a range cuts the load short; any other
+        character is an error naming it and its offset (`character (78 H), offset 2.`)."""
+        pos = self._raw_args(st.args)
+        if not pos:
+            raise PracticeError(f"{st.canon}: file expected")
+        if len(pos) < 2:
+            raise PracticeError(f"{st.canon}: expression expected (the load address)")
+        path = self.resolve_host_path(pos[0])
+        if not path.is_file():
+            raise PracticeError(f"file not found: {pos[0]}")
+        raw = path.read_bytes()
+        digits = bytearray()
+        for i, b in enumerate(raw):
+            if chr(b) in "0123456789abcdefABCDEF":
+                digits.append(b)
+            elif b not in b" \t\r\n":
+                raise PracticeError(f"character ({b:02X} H), offset {i}. in file {path}")
+        data = bytes.fromhex(digits[:len(digits) // 2 * 2].decode("ascii"))
+        where = self.eval(" ".join(pos[1:]))
+        if isinstance(where, Rng):
+            data = data[:max(0, where.hi - where.lo.v + 1)]
+            access, lo = where.lo.access, where.lo.v
+        else:
+            access = where.access if isinstance(where, Addr) else ""
+            lo = to_int(where, "address")
+        if data:
+            self.backend.write(access, lo, data)
+        self.backend.log("load", file=path.name, kind="purehex", segments=1, bytes=len(data))
+
+    @command("RADIX", "RADIX.Decimal", "RADIX.Hex", "SETUP.RADIX")
+    def c_radix(self, st: Stmt):
+        """How a bare number literal reads: RADIX.Decimal makes `10` ten (`0x10` is still hex, and
+        `1F` is an error); RADIX.Hex is the default (a bare RADIX changes nothing). Simulator: global, so it outlives the
+        script that set it."""
+        if st.canon == "SETUP.RADIX":
+            word = (st.args[0] if st.args else "").upper()
+            if word.startswith("D"):
+                self.ev.decimal = True
+            elif word.startswith("H") or not word:
+                self.ev.decimal = False
+            else:
+                raise UnsupportedError(f"SETUP.RADIX {st.args[0]}: only Decimal and Hex are supported")
+        elif st.canon != "RADIX":              # simulator: a bare RADIX (a dialog) changes nothing
+            self.ev.decimal = st.canon == "RADIX.Decimal"
 
     @command("Data.SAVE.Binary", connected=True)
     def c_save_bin(self, st: Stmt):

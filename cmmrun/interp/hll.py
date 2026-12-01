@@ -931,8 +931,13 @@ def float_text(x: float, digits: int) -> str:
 
 
 class Formatter:
-    def __init__(self, ev: Eval):
+    """C values as text. Var.STRing shows a char array as its string; Var.PRINT (`char_text`
+    False) lists its elements, and `%Hex` / `%Decimal` (`radix`) change how integers show."""
+
+    def __init__(self, ev: Eval, char_text: bool = True, radix: str | None = None):
         self.ev = ev
+        self.char_text = char_text
+        self.radix = radix
 
     def c_string(self, addr: int, limit: int = 4096) -> str:
         out = bytearray()
@@ -956,6 +961,8 @@ class Formatter:
                 return "TRUE" if v else "FALSE"
             if s.enc == "float":
                 return float_text(v, 8 if s.size == 4 else 17)
+            if self.radix == "hex":
+                return f"0x{v & ((1 << 8 * s.size) - 1):X}"
             return str(v)
         if isinstance(s, Enum):
             v = decode(s, data)
@@ -969,7 +976,7 @@ class Formatter:
         if isinstance(s, Func):
             return ""
         if isinstance(s, Arr):
-            if is_char(s.elem):
+            if is_char(s.elem) and self.char_text:
                 z = data.find(b"\0")
                 txt = (data if z < 0 else data[:z]).decode("latin-1")
                 return txt if top else f'"{txt}"'
@@ -1068,20 +1075,21 @@ class Hll:
         ev = Eval(self.scope)
         return truth(ev.load(ev.ev(self._need(text))))
 
-    def string(self, text: str) -> str:
+    def string(self, text: str, char_text: bool = True, radix: str | None = None) -> str:
         ev = Eval(self.scope)
         x = ev.ev(self._need(text))
         if isinstance(x, SLit):
             ev.load(x)                       # raises, as TRACE32 does
+        f = Formatter(ev, char_text, radix)
         if isinstance(x, LV):
             t = strip(x.type)
             if isinstance(t, Func):
                 return ""
             data = encode(x.type, ev._getbits(x)) if x.bits else ev.read(x, t.size)
-            return Formatter(ev).text(x.type, data, True)
+            return f.text(x.type, data, True)
         if isinstance(x.v, bytes):
-            return Formatter(ev).text(x.type, x.v, True)
-        return Formatter(ev).text(x.type, encode(x.type, x.v), True)
+            return f.text(x.type, x.v, True)
+        return f.text(x.type, encode(x.type, x.v), True)
 
     def lvalue(self, text: str) -> LV:
         """The object an expression names (Var.ADDRESS, Var.END, Var.RANGE)."""

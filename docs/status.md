@@ -5,9 +5,8 @@ Where cmmrun stands. Updated with every chunk of work; the standing rules are in
 
 ## Next
 
-Agreed order (2026-11-19): (1) a round-3 `check` report, to rank what still blocks (now best
-run on 2026.11.30.0 with `pip install -e .[elf]`, so `Var` and ELF symbols count as
-supported); (2) hardware bring-up, the biggest open risk (nothing has run on a real J-Link
+Agreed order (2026-11-19, updated 2026-12-01): (1) ~~a round-3 `check` report~~ done
+2026-12-01, and its quick wins built (see Built); (2) hardware bring-up, the biggest open risk (nothing has run on a real J-Link
 yet); (3) ~~the `Var` family~~ done 2026-11-30; (4) `Break.Set` / `Break.CONFIG.METHOD`, best
 done with hardware; (5) `InterCom`, only once it is known what the second instance does in
 those setups.
@@ -19,7 +18,21 @@ C function calls in expressions are not supported (they need target execution). 
 references); ELFs from compilers other than GCC; big-endian targets (cmmrun assumes little
 endian).
 
-0. **Remaining blockers after report round 2** (2026-11-18; the round-2 report on
+0. **Report round 3** (2026-12-01, on 2026.11.30.0 with `.[elf]`): 475 entry scripts
+   RUNNABLE (round 2: 347), 2 RESOLVED, 394 DYNAMIC (350), 191 BLOCKED (363), 60 BROKEN; 72
+   files over 8 MiB were not analysed. Greedy unblock order then: `OS.Hidden` (15 scripts),
+   `Break.Set` (+11), `InterCom.execute` (+4), `InterCom.WAIT` (+22), `SNOOPer.PC` (+6),
+   `Break.Delete` (+8), `TERM.GATE` (+5), `TERM.WRITE` (+4), `TERM.Mode` (+3), `EOF()` (+3),
+   `Data.Assemble` (+3), `InterCom.PING` as a command (+3), `Data.LOAD.PureHex` (+3),
+   `RADIX.Decimal` (+3). The quick wins among them are built in 2026.12.1.0; still open:
+   `Break.*` (with hardware), `InterCom.*`, `TERM.WRITE` (RTT), `SNOOPer.PC`, `Data.Assemble`
+   (needs an Arm assembler). A round-4 report on 2026.12.1.0 will show the new numbers.
+   Unverified from this chunk: `FORMAT.FLOAT()` at 1e10 and above (TRACE32 switches to an
+   exponent form; cmmrun refuses it, exit 5) and on exact ties such as `0.05` (TRACE32 shows
+   `0.0`, cmmrun `0.1`); PureHex with an odd number of digits (cmmrun drops the last nibble);
+   `sYmbol.FUNCTION()` for a function with no DWARF entry.
+
+   **Earlier: blockers after report round 2** (2026-11-18; the round-2 report on
    2026.11.17.3 showed 347 of 1122 entry scripts RUNNABLE, up from 123, and 363 BLOCKED, down
    from 612). Still open, by blocked scripts: `InterCom.execute` / `InterCom.WAIT` (talking to
    a second TRACE32 instance; no equivalent yet), `Var.VALUE()`, `Var.Assign`, `Var.IF` and
@@ -141,6 +154,26 @@ endian).
     refuses them with a message naming the extra.
   - Four new golden fixtures (`hll_values`, `hll_strings`, `hll_assign`, `hll_flow`). They are
     skipped when `pyelftools` is missing. 208 tests pass.
+
+- **Report round 3 quick wins** (2026-12-01, 2026.12.1.0), checked against the simulator:
+  - `OS.Hidden` runs a host command and waits for it (bare `OS.Hidden` does nothing).
+  - `TERM.Mode`, `TERM.GATE`: terminal window setup, ignored.
+  - `EOF()`: TRUE once the last `READ` (on any channel) found nothing left; it stays TRUE
+    across a new `OPEN` until the next READ. `READ #1 &l` now assigns to an existing `&l`
+    instead of substituting it (it read only the first line before).
+  - `RADIX.Decimal` / `RADIX.Hex` / `SETUP.RADIX` and `RADIX()`: in decimal mode a bare
+    literal is decimal (`0x` stays hex, `1F` is an error); global, so a called script's
+    setting outlives it; a bare `RADIX` changes nothing.
+  - `Data.Word/Short/Long/Quad.BigEndian()` / `.LittleEndian()` (and `.BE` / `.LE`).
+  - `PER.Set.simple` (as `Data.Set`: sizes, `%BE`, ranges, `/Verify`).
+  - `FORMAT.FLOAT(width, precision, float)`, and float literals with an exponent (`1.0e-5`).
+  - `sYmbol.FUNCTION()` (`\\program\module\function`), `Var.PRINT` (a char array lists its
+    elements; `%Hex` shows `0xFFFFFFFB`).
+  - `Data.Set` / `PER.Set.simple` with no value stay an error (TRACE32 silently does
+    nothing; see Lessons).
+  - `Data.LOAD.PureHex <file> <address|range>`.
+  - Two golden fixtures (`quickwins`, `hll_print`) and unit tests for the error paths. 226
+    tests pass.
 
 ## Not built
 

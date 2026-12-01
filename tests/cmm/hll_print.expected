@@ -1,0 +1,15 @@
+nofunc=|
+\\vars\vars\main|\\vars\vars\main|\\vars\vars\main|
+\\vars\vars\Reset_Handler|||
+-5
+-5 200
+0xFFFFFFFB
+(a = 1, b = 2, c = 3, d = -4)
+(104, 101, 108, 108, 111, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+text
+-4
+3735928559
+1.5 -2.25 65 TRUE -100
+
+3
+done

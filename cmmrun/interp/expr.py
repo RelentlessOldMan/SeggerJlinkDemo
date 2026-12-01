@@ -25,7 +25,8 @@ TIME_UNITS = {"ns": Fraction(1, 10**9), "us": Fraction(1, 10**6), "ms": Fraction
 OPS = ["<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "^^", "--", "++", "..",
        "+", "-", "*", "/", "%", "&", "|", "^", "<", ">", "!", "~", "(", ")", ",", ":"]
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
-NUM_RE = re.compile(r"0[xX][0-9A-Fa-f]+|0[yY][01]+|[0-9][0-9A-Fa-f]*(?:\.[0-9]*)?")
+# A float may have an exponent (`1.0e-5`, `1.5e300`); `1e10` without the point is hex 0x1E10.
+NUM_RE = re.compile(r"0[xX][0-9A-Fa-f]+|0[yY][01]+|[0-9]+\.[0-9]+[eE][+-]?[0-9]+|[0-9][0-9A-Fa-f]*(?:\.[0-9]*)?")
 
 
 @dataclass
@@ -37,7 +38,7 @@ class Tok:
     space_before: bool = False
 
 
-def _number(text: str) -> Value:
+def _number(text: str, decimal: bool = False) -> Value:
     t = text
     if t[:2] in ("0x", "0X"):
         return Num(int(t[2:], 16), "hex")
@@ -50,10 +51,15 @@ def _number(text: str) -> Value:
         if fp == "":
             return Num(int(ip), "dec")
         return Flt(Fraction(f"{ip}.{fp}"))
+    if decimal:
+        # RADIX.Decimal: a bare literal is decimal; one with hex letters (1F, 1e3) is refused
+        if not t.isdigit():
+            raise PracticeError(f"{t}: oldfashioned operator and operand locked in current radix mode")
+        return Num(int(t), "dec")
     return Num(int(t, 16), "hex")
 
 
-def tokenize(s: str) -> list[Tok]:
+def tokenize(s: str, decimal: bool = False) -> list[Tok]:
     out: list[Tok] = []
     i, n = 0, len(s)
     pending_space = False
@@ -101,7 +107,7 @@ def tokenize(s: str) -> list[Tok]:
                 continue
             if j < n and (s[j].isalpha() or s[j] == "_"):
                 raise PracticeError(f"bad number {s[i:j + 1]}...")
-            out.append(Tok("num", t, i, _number(t), sp))
+            out.append(Tok("num", t, i, _number(t, decimal), sp))
             i = j
             continue
         if c.isalpha() or c == "_":
@@ -155,6 +161,7 @@ class Evaluator:
         self.toks: list[Tok] = []
         self.i = 0
         self.src = ""
+        self.decimal = False        # RADIX.Decimal is in force
 
     # ---- entry points
     def eval(self, text: str) -> Value:
@@ -186,7 +193,7 @@ class Evaluator:
     # ---- internals
     def _start(self, text):
         self.src = text
-        self.toks = tokenize(text)
+        self.toks = tokenize(text, self.decimal)
         self.i = 0
 
     def _peek(self, k=0) -> Tok:

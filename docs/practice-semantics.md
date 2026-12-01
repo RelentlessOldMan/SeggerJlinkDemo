@@ -16,6 +16,8 @@ Items marked *(manual)* come from the public PRACTICE manuals and have not been 
 - Integers are signed 64 bit and wrap: `0x7FFFFFFF+1` gives `80000000`; `~0` and `-1` print as `0FFFFFFFFFFFFFFFF` in hex; `&n=-1` then `&n<0` is TRUE; `0xFFFFFFFFFFFFFFFF+1` gives `0`; `(0x7FFFFFFFFFFFFFFF+1)<0` is TRUE.
 - Integer `/` truncates; `%` is modulo. Precedence is as in C (`1+2*3` = 7).
 - Ranges: `0x10++0x4` prints `10--14`; `0x10--0x20` prints `10--20`.
+- Floats may have an exponent after the point: `1.0e-5`, `1.5e300`. Without the point, `1e10` is hex.
+- `RADIX.Decimal` makes a bare literal decimal: `9+1` prints `10`, `0x10+1` prints `17` (the `1` is decimal), `1F` and `1e3` are errors (`PAR_385 oldfashioned operator and operand locked in current radix mode`). Values still print by their own radix (`Data.Long()` stays hex). The setting is global: a called script's `RADIX.Decimal` stays in force for the caller. `RADIX.Hex` (or `SETUP.RADIX Hex`) goes back; a bare `RADIX` changes nothing. `RADIX()` is 16, or 10 in decimal mode.
 - Times: `500.ms` stored in a macro is `0.5000000000s`. The number before a time unit is decimal even without a dot (`10ms` is 0.010 s); `1Fms` is an error (`PAR_109 unexpected character in hex constant`). `1ms/0` is `division by zero`.
 
 ## How values print
@@ -75,6 +77,13 @@ Items marked *(manual)* come from the public PRACTICE manuals and have not been 
 - `FORMAT.HEX(4,0x1F)` = `001F`. `FORMAT.Decimal(5,42.)` = `   42`. `FORMAT.BINary(8,5)` = `00000101`.
 - `CONVert.HEXTOINT` takes a **number**, not a string, and makes it decimal (`0x1F` gives `31`). `CONVert.INTTOHEX(31.)` gives hex `1F`. Neither is a command.
 - `OS.FILE(path)` is a bool. `OS.PPD()` is the directory of the running script.
+- `EOF()` takes no argument. It is FALSE until a `READ` finds no line left (that READ gives ""), then TRUE until the next READ on any channel; opening another file does not reset it.
+- `FORMAT.FLOAT(w,p,x)`: `x` must be a float (`10.` is `PAR_273 expected FLOAT`). Right-aligned in `w` with `p` decimals; decimals are dropped until it fits (`(5.,3.,123.456)` = `123.5`), and when even `3.` is too wide a sign column stays (`(1.,2.,3.14159)` = ` 3.`, `(2.,2.,-1.5)` = `-2.`). `p` of 0 or less gives the plain float (`2.5`). From 1e10 an exponent form appears (`10.0e+9`), which cmmrun does not reproduce.
+- `Data.Long.BigEndian(D:a)` / `.LittleEndian` (also `.BE` / `.LE`, and for Word, Short, Quad; not Byte) read in a fixed byte order. The address must carry an access class.
+- `sYmbol.FUNCTION(addr)` = `\\vars\vars\main` (program, module = source file, function) for any address inside the function; "" for a variable or no function; a plain number is `expected ADDRESS`.
+- `Var.PRINT g_int " " g_u8` prints `-5 200`: C values and quoted text joined. A char array lists its elements (`(104, 101, ...)`), unlike `Var.STRing()`; `%Hex` gives `0xFFFFFFFB`; a bare `Var.PRINT` prints an empty line.
+- `Data.LOAD.PureHex file addr`: hex digit pairs, whitespace ignored; the address is required; a range cuts the load short; any other character is `character (78 H), offset 2.`.
+- `OS.Hidden cmd` waits for the command, like `OS.Area`.
 
 ## Target (in the simulator, after `SYStem.CPU CortexM4` and `SYStem.Up`)
 - `Data.Set SD:0x1000 %Long 0x12345678`, then `Data.Long` = `12345678`, `Data.Byte(SD:0x1000)` = `78`, `Data.Word(SD:0x1002)` = `1234` (little endian).

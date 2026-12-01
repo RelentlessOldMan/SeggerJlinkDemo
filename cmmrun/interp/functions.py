@@ -15,11 +15,12 @@ import os
 import pathlib
 import sys
 import time
+from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 from typing import TYPE_CHECKING, Callable
 
 from .expr import Evaluator, sub_eval
-from .values import (Addr, Bool, Flt, Num, PracticeError, Rng, Str, UnsupportedError, Value, plain, to_int,
+from .values import (Addr, Bool, Flt, Num, PracticeError, Rng, Str, UnsupportedError, Value, float_text, plain, to_int,
                      to_str)
 
 if TYPE_CHECKING:
@@ -167,6 +168,45 @@ def _fhex(it, a, ev):
     return Str(format(v & ((1 << 64) - 1), "X").rjust(w, "0"))
 
 
+@fn("FORMAT.FLOAT")
+def _ffloat(it, a, ev):
+    """FORMAT.FLOAT(<width>,<precision>,<float>), right-aligned. Simulator: the value must be a
+    float (`10.` is an error); digits after the point are dropped until the text fits the width,
+    down to `3.`; precision 0 or less gives the plain float text. Rounding is half away from zero
+    on the binary value (`-2.005` -> `-2.00`)."""
+    if len(a) < 3:
+        raise PracticeError("FORMAT.FLOAT: more parameter required")
+    w, p, x = _i(ev, a[0]), _i(ev, a[1]), sub_eval(ev, a[2])
+    if not isinstance(x, Flt):
+        raise PracticeError("FORMAT.FLOAT: wrong parameter type : expected FLOAT")
+    if abs(x.v) >= 10 ** 10:
+        raise UnsupportedError("FORMAT.FLOAT of a number of 1e10 or more (TRACE32 switches to an "
+                               "exponent form cmmrun does not reproduce)")
+    if p <= 0:
+        return Str(float_text(x.v).rjust(w))
+    d = Decimal(float(x.v))
+    for q in range(p, -1, -1):
+        s = format(d.quantize(Decimal(1).scaleb(-q), ROUND_HALF_UP), "f") + ("." if q == 0 else "")
+        if len(s) <= w:
+            return Str(s.rjust(w))
+    # nothing fits: the sign column stays (simulator: (1.,2.,3.14159) is " 3.", (2.,2.,-1.5) "-2.")
+    return Str(s if s.startswith("-") else " " + s)
+
+
+@fn("RADIX")
+def _radix(it, a, ev):
+    # simulator: 16 by default (PRINTs as 10), 10 after RADIX.Decimal (PRINTs as 0A)
+    return Num(10 if ev.decimal else 16)
+
+
+@fn("EOF")
+def _eof(it, a, ev):
+    # simulator: TRUE once the last READ (any channel) found nothing left; FALSE before any READ
+    if a and a[0].strip():
+        raise PracticeError("EOF: no actual parameter expected")
+    return Bool(it.files.last_eof)
+
+
 @fn("FORMAT.Decimal")
 def _fdec(it, a, ev):
     w, v = _i(ev, a[0]), _i(ev, a[1])
@@ -280,6 +320,23 @@ def _sym_end(it, a, ev):
     # simulator: sYmbol.END(g_int) is D:0x2000004B (the last byte)
     acc, addr, size = _elf_symbol(it, a, "sYmbol.END")
     return Addr(acc, addr + max(size, 1) - 1)
+
+
+@fn("sYmbol.FUNCTION")
+def _sym_function(it, a, ev):
+    # simulator: sYmbol.FUNCTION(main+2) is \\vars\vars\main (program, module, function);
+    # an address in no function gives "", a plain number is an error
+    if len(a) != 1:
+        raise PracticeError("sYmbol.FUNCTION: one address expected")
+    ad = sub_eval(ev, a[0])
+    if not isinstance(ad, Addr):
+        raise PracticeError("sYmbol.FUNCTION: wrong parameter type : expected ADDRESS")
+    dbg = it.hll.scope.debug
+    if dbg is None:
+        if it.elf_loaded:
+            raise UnsupportedError(f"sYmbol.FUNCTION: {it.hll.scope.debug_note}")
+        return Str("")
+    return Str(dbg.function_at(ad.v))
 
 
 @fn("sYmbol.SIZEOF")
@@ -469,6 +526,20 @@ for _name, _size in [("Data.Byte", 1), ("Data.Word", 2), ("Data.Short", 2), ("Da
             return _read(it, ev, a[0], size)
         return f
     fn(_name, target=True)(_mk(_size))
+
+
+# Data.Long.BigEndian(D:0x100) and friends: a fixed byte order whatever the target's. Simulator:
+# Word/Short/Long/Quad have them (not Byte), and .BE / .LE are accepted abbreviations.
+for _name, _size in [("Data.Word", 2), ("Data.Short", 2), ("Data.Long", 4), ("Data.Quad", 8)]:
+    for _order in ("BigEndian", "LittleEndian"):
+        def _mk_endian(size, order):
+            def f(it, a, ev):
+                if len(a) != 1:
+                    raise PracticeError("expected one address")
+                ad = _addr(ev, a[0])
+                return Num(int.from_bytes(it.backend.read(ad.access, ad.v, size), order))
+            return f
+        fn(f"{_name}.{_order}", target=True)(_mk_endian(_size, "big" if _order == "BigEndian" else "little"))
 
 
 @fn("Data.STRing", target=True)

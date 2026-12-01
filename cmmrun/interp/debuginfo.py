@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import pathlib
+import re
 
 from . import hll
 from .values import PracticeError
@@ -54,6 +55,8 @@ class _File:
         self.typedefs: dict[str, object] = {}
         self.tags: dict[tuple[str, str], object] = {}
         self.sizes: dict[str, int] = {}                     # symbol table sizes
+        self.program = path.stem                            # TRACE32's program name
+        self.modules: dict[str, str] = {}                   # function -> module (its source file)
         self._symtab()
         if self.elf.has_dwarf_info():
             self._dwarf()
@@ -74,12 +77,16 @@ class _File:
     def _dwarf(self):
         dw = self.elf.get_dwarf_info()
         for cu in dw.iter_CUs():
-            for die in cu.get_top_DIE().iter_children():
+            top = cu.get_top_DIE()
+            module = re.split(r"[\\/]", _name(top) or "")[-1].rsplit(".", 1)[0]
+            for die in top.iter_children():
                 tag = die.tag
                 if tag == "DW_TAG_variable":
                     self._var(die)
                 elif tag == "DW_TAG_subprogram":
                     name = _name(die)
+                    if name and "DW_AT_low_pc" in die.attributes:
+                        self.modules.setdefault(name, module)
                     low = die.attributes.get("DW_AT_low_pc")
                     if name and low is not None and name not in self.funcs:
                         self.funcs[name] = (low.value & ~1, 0)
@@ -242,6 +249,16 @@ class DebugInfo:
             if name in f.funcs:
                 return f.funcs[name]
         return None
+
+    def function_at(self, addr: int) -> str:
+        """sYmbol.FUNCTION: the function holding `addr` as `\\\\program\\module\\function`
+        (simulator: `\\\\vars\\vars\\main`), or "" when none does."""
+        for f in self.files:
+            for name, (lo, size) in f.funcs.items():
+                if lo <= addr < lo + max(size, 1):
+                    mod = f.modules.get(name)
+                    return f"\\\\{f.program}\\{mod}\\{name}" if mod else f"\\\\{f.program}\\\\{name}"
+        return ""
 
     def const(self, name):
         for f in self.files:

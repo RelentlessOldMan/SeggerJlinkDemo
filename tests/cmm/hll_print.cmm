@@ -1,0 +1,21 @@
+; Var.PRINT and sYmbol.FUNCTION() on the test program's debug info (tests/elf/vars.elf)
+SYStem.CPU CortexM4
+SYStem.Up
+&d=OS.PPD()
+PRINT "nofunc=" sYmbol.FUNCTION(P:0x100) "|"
+Data.LOAD.Elf "&d/../elf/vars.elf"
+PRINT sYmbol.FUNCTION(main) "|" sYmbol.FUNCTION(main+2) "|" sYmbol.FUNCTION(P:main) "|"
+PRINT sYmbol.FUNCTION(sYmbol.BEGIN(Reset_Handler)+2) "|" sYmbol.FUNCTION(g_int) "|" sYmbol.FUNCTION(P:0x0) "|"
+Var.PRINT g_int
+Var.PRINT g_int " " g_u8
+Var.PRINT %Hex g_int
+Var.PRINT g_small
+Var.PRINT g_str
+Var.PRINT "text"
+Var.PRINT g_int+1
+Var.PRINT %Decimal g_uint
+Var.PRINT g_float " " g_double " " g_char " " g_bool " " g_s8
+Var.PRINT
+Var.PRINT 1+2
+PRINT "done"
+ENDDO
